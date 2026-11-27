@@ -4,7 +4,7 @@ description: "Deep multi-agent review of a diff, branch or GitHub PR: does it so
 model: opus
 effort: xhigh
 metadata:
-  calls: ["ponytail-review", "rust-review"]
+  calls: ["ponytail-review", "rust-review", "ui-review"]
 ---
 
 # Deep Code Review
@@ -176,6 +176,13 @@ Always-run dimensions:
   async/concurrency idioms, and Cargo hygiene. Keep it calibrated as review
   feedback: surface only findings that materially improve the changed Rust code
   or its API, and do not turn formatting or personal style into noise.
+
+- **Strict UI pass, when applicable**: if the diff changes something a person
+  sees (views, screens, components, styles or tokens, user-facing copy,
+  motion), run one dedicated strict UI dimension using the `ui-review` skill.
+  Read and follow its `SKILL.md`. Its levels already match this skill's:
+  Critical, Warning and Suggestion. Drop any finding without render evidence.
+  Skip the dimension for a diff with no visible change.
 
 Every always-run dimension must return a findings list in the shared agent
 format below. The list can be empty. Findings from all dimensions use the same
@@ -523,6 +530,7 @@ attention."]
   plain-language writing; replace vague stock phrasing with concrete behavior
   and avoid needless jargon.
 - For Rust changes, run the `rust-review` lane.
+- For changes a person will see, run the `ui-review` lane.
 - Always run the `ponytail-review` over-engineering pass; ask whether each
   changed line needs to exist.
 - Read surrounding code before flagging a pattern.

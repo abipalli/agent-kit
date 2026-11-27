@@ -2,7 +2,7 @@
 name: stage-review
 description: "Pipeline stage 4: parallel review lanes plus a validator, giving one verdict and severity counts. Loaded by a pipeline conductor such as feature-pipeline."
 metadata:
-  calls: ["run-ledger", "deep-code-review", "ponytail-review", "rust-review"]
+  calls: ["run-ledger", "deep-code-review", "ponytail-review", "rust-review", "ui-review"]
 ---
 
 # stage-review
@@ -43,6 +43,7 @@ Run the lanes in parallel. Each `reviewer` gets:
 | :--- | :--- |
 | `deep` | Run the `deep-code-review` skill on this diff. Also judge whether it solves the brief. |
 | `ponytail` | Run the `ponytail-review` skill: what in this diff need not exist? Skip this lane if the skill isn't installed, and say so. |
+| `strict-ui` | Only when the diff changes something a person sees: views, screens, components, styles or tokens, user-facing copy, motion. Run the `ui-review` skill on this diff. Skip the lane for a diff with no visible change, and say so. |
 | `conventions` | Check code quality and repo conventions: read the repo's CLAUDE.md, AGENTS.md or CONTRIBUTING and the nearby code, and flag drift. Read every new comment and name next to its neighbours: a comment that repeats a variable's value, restates the code, argues for the change or breaks the file's comment style, or a name that differs from its siblings, is `medium`. For a Rust diff, also run `rust-review`. |
 
 Each lane returns its findings as JSON:
@@ -51,6 +52,8 @@ Each lane returns its findings as JSON:
 [{"id": "", "lane": "", "severity": "critical|high|medium|low", "file": "", "line": 0,
   "claim": "", "evidence": "", "fix": ""}]
 ```
+
+The `strict-ui` lane maps its levels onto this scale: a **Critical** finding or a **Rethink** verdict is `high`, **Warning** is `medium`, **Suggestion** is `low`. A UI `medium` blocks `clean` like any other, so a cluttered or inconsistent screen goes back to the builder. Its findings must cite render evidence (a measured value or a screenshot path); the validator rejects a UI finding that has none.
 
 A lane that errors, or returns nothing parseable, is recorded as
 `{"lane": "...", "status": "failed"}`. It still counts in the verdict.
@@ -63,6 +66,7 @@ findings. It must:
 - merge duplicates across lanes;
 - check each finding against the code at `head_sha`, marking it `confirmed`,
   `plausible` or `rejected` (with a reason);
+- for `strict-ui` findings, confirm the evidence exists and shows what the claim says;
 - keep severity honest. `critical` means data loss, a security hole or a broken
   build; `high` means a real defect or a violation of the brief;
 - check the build record's `coverage`: each acceptance criterion's test exists and
