@@ -31,6 +31,7 @@ marks a skill that other skills call: it runs at its caller's tier (see
 | [`repo-review`](skills/repo-review/SKILL.md) | opus / xhigh | audit a whole repository and triage the fixes |
 | [`re-review`](skills/re-review/SKILL.md) | opus / high | check a PR's updates against your earlier review |
 | [`rust-review`](skills/rust-review/SKILL.md) | inherits | add a Rust idiom lane to a review |
+| [`ui-review`](skills/ui-review/SKILL.md) | inherits | add a strict UI lane to a review of anything a person sees |
 | [`rust-best-practices`](skills/rust-best-practices/SKILL.md) | inherits | write or refactor idiomatic Rust (adapted from Apollo GraphQL) |
 | [`submit-review`](skills/submit-review/SKILL.md) | inherits | post findings as one PR review, after you approve the exact draft |
 
