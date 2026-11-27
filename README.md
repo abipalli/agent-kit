@@ -35,6 +35,12 @@ marks a skill that other skills call: it runs at its caller's tier (see
 | [`rust-best-practices`](skills/rust-best-practices/SKILL.md) | inherits | write or refactor idiomatic Rust (adapted from Apollo GraphQL) |
 | [`submit-review`](skills/submit-review/SKILL.md) | inherits | post findings as one PR review, after you approve the exact draft |
 
+### Writing
+
+| Skill | Tier | Use it to |
+| :--- | :--- | :--- |
+| [`human-copy`](skills/human-copy/SKILL.md) | inherits | write or edit copy that reads like a person wrote it, with a scanner for machine-sounding tells |
+
 ### Shipping
 
 | Skill | Tier | Use it to |
@@ -88,6 +94,7 @@ company run by agents, for example in Paperclip:
 | [`delegator`](agents/delegator/AGENTS.md) | takes each delegated task, plans it, assigns the parts, follows up, and brings decisions to a person |
 | [`researcher`](agents/researcher/AGENTS.md) | researches and drafts from public material on low-cost models; never sees personal data |
 | [`conductor`](agents/conductor/AGENTS.md) | runs the feature pipeline for code changes |
+| [`copywriter`](agents/copywriter/AGENTS.md) | drafts and edits product and marketing copy that reads like a person wrote it, from facts it is given |
 
 Code goes to the conductor, research to the researcher, and anything that spends,
 sends or commits goes to a person. In `.paperclip.yaml` every agent has its

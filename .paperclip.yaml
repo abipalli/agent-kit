@@ -97,3 +97,14 @@ agents:
       type: opencode_local
       config:
         model: litellm/cloud-deep
+  copywriter:
+    role: general
+    runtime:
+      heartbeat:
+        enabled: false
+        wakeOnDemand: true
+    adapter:
+      type: claude_local
+      config:
+        model: claude-opus-5-5
+        effort: high
