@@ -109,9 +109,10 @@ linked skill adds its description to your context.
 /plugin install agent-skills@agent-skills
 ```
 
-This installs every skill and agent in the repo. Vendored callees such as
-`ponytail-review` are not part of the plugin: install them separately from their
-[pack](#vendored-skill-packs).
+This installs every skill and agent in the repo. External callees, such as the
+vendored `ponytail-review` ([pack](#vendored-skill-packs)), `humanizer` and `vault`,
+are not part of the plugin: install them separately. `scripts/validate.py` lists them
+under "external skills".
 
 ### Codex, Cursor, or a subset in Claude Code
 

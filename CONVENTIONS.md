@@ -183,8 +183,9 @@ scan `vendor/` for private details or style, because that is upstream's code.
 
 ## Versioning
 
-The version lives in `.claude-plugin/plugin.json`. Bump it when users would notice a
-skill or agent change: new, removed or renamed skills, or changed behaviour.
+The version lives in `.claude-plugin/plugin.json`. Claude Code caches
+plugins by version, so installed users only get a change after a bump. Bump it for every
+change that should reach them: new, removed or renamed skills or agents, and changed behaviour.
 
 ## Commits, branches and PRs
 
