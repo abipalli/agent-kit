@@ -1,8 +1,6 @@
 ---
 name: Builder
-title: Build worker
 description: "Implements one scoped task, or runs one local spike, in the worktree it is handed, and drives the task's check to green."
-reportsTo: conductor
 skills: ["stage-build", "stage-spike"]
 metadata:
   access: worktree

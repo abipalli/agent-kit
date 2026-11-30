@@ -5,10 +5,8 @@ Skills, agent roles and a delivery pipeline for coding agents.
 - **Skills** are plain `SKILL.md` files in the [Agent Skills](https://agentskills.io)
   format, so they work in Claude Code, Codex, Cursor and anything else that reads
   them.
-- **Agents and teams** follow the
-  [Agent Companies](https://github.com/paperclipai/paperclip/blob/master/docs/companies/companies-spec.md)
-  spec, so [Paperclip](https://github.com/paperclipai/paperclip) can import the
-  pipeline as a team.
+- **Agents** are role definitions in `agents/<slug>/AGENTS.md`: instructions, skills
+  and an access level. Which model runs a role is the consumer's config.
 
 Every file follows [CONVENTIONS.md](CONVENTIONS.md), and `scripts/validate.py`
 enforces it on every push.
@@ -49,7 +47,7 @@ intake, scope, optional spikes, build, a review panel and an approval gate, and
 ends in a PR. It is assembled from parts you can reuse:
 
 ```text
-team feature-delivery
+feature-pipeline
 ├── conductor ─ runs feature-pipeline, records every stage with run-ledger
 ├── scoper    ─ stage-intake, stage-scope, read-only stage-spike
 ├── builder   ─ stage-build, local stage-spike, each in its own worktree
@@ -74,13 +72,12 @@ team feature-delivery
   Anything not clearly low-stakes goes to a person. Nothing merges on its own
   unless the repo sets `policy.auto_merge`.
 - **New pipelines.** Reuse the `stage-*` skills and the four agent roles: write a
-  pipeline skill that declares its stages, and a team that names it. See
-  [Teams and pipelines](CONVENTIONS.md#teams-and-pipelines).
+  pipeline skill that declares its stages. See
+  [Pipelines](CONVENTIONS.md#pipelines).
 
 ### Running a company
 
-[`teams/company-core`](teams/company-core/TEAM.md) is the standing roster for a
-company run by agents, for example in Paperclip:
+The standing roster for a company run by agents:
 
 | Agent | Does |
 | :--- | :--- |
@@ -89,9 +86,7 @@ company run by agents, for example in Paperclip:
 | [`conductor`](agents/conductor/AGENTS.md) | runs the feature pipeline for code changes |
 
 Code goes to the conductor, research to the researcher, and anything that spends,
-sends or commits goes to a person. In `.paperclip.yaml` every agent has its
-heartbeat timer off and wakes when it is assigned work, so an idle company costs
-nothing.
+sends or commits goes to a person.
 
 ### Vendored skill packs
 
@@ -127,21 +122,6 @@ list in each `SKILL.md` names what a skill needs.
 
 To keep it in a dotfiles repo, add this repo as a submodule and link from there.
 Update it with `git submodule update --remote`.
-
-### Paperclip
-
-- **Skills:** add `https://github.com/abipalli/agent-skills` as a company skill
-  source (Skills → Sources), with automatic updates on. Paperclip skips submodules,
-  so add a vendored pack's own repo as a separate source if you want it.
-- **The pipeline team:**
-
-  ```sh
-  paperclipai company import abipalli/agent-skills --target existing \
-    --company-id <id> --include agents,skills --dry-run   # drop --dry-run to apply
-  ```
-
-  Then give the conductor its `FP_LITELLM_KEY` and `GH_TOKEN` inputs. Model and
-  effort per role come from [`.paperclip.yaml`](.paperclip.yaml).
 
 ## Contributing
 

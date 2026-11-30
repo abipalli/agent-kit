@@ -1,8 +1,6 @@
 ---
 name: Reviewer
-title: Code reviewer
 description: "Read-only. Reviews one diff for one review lane, or validates the whole panel's findings against the code."
-reportsTo: conductor
 skills: ["stage-review", "deep-code-review", "rust-review", "ponytail-review"]
 metadata:
   access: read-only

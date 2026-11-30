@@ -41,7 +41,6 @@ How to dispatch depends on the runtime:
 
 - **Claude Code:** the Agent tool, with the role's instructions and model in the
   prompt.
-- **Paperclip:** a sub-issue assigned to the imported agent.
 - **Anything else:** a subagent or session with the same contract.
 
 ## Stages

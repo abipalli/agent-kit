@@ -1,8 +1,6 @@
 ---
 name: Scoper
-title: Intake and scoping
 description: "High-reasoning, read-only. Fetches a work item, reads the code it needs, and returns a scoping verdict with a brief, its assumptions and any spikes."
-reportsTo: conductor
 skills: ["stage-intake", "stage-scope", "stage-spike"]
 metadata:
   access: read-only

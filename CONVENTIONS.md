@@ -1,12 +1,10 @@
 # Conventions
 
-This repo is a library of **skills**, **agents** and **teams** that compose into
+This repo is a library of **skills** and **agents** that compose into
 pipelines. It follows two open formats, so the same files work everywhere:
 
 - [Agent Skills](https://agentskills.io) for `skills/<slug>/SKILL.md`: Claude Code,
   Codex, Cursor and anything else that reads `SKILL.md`.
-- [Agent Companies](https://github.com/paperclipai/paperclip/blob/master/docs/companies/companies-spec.md)
-  (`agentcompanies/v1`) for `agents/` and `teams/`, so Paperclip can import them.
 
 `scripts/validate.py` enforces everything marked **must** below. CI runs it on every
 push.
@@ -17,12 +15,10 @@ push.
 skills/<slug>/SKILL.md        a method: what to do and how
 skills/<slug>/{scripts,references,assets,evals}/   optional, next to the skill that uses them
 agents/<slug>/AGENTS.md       a role: who does it, with which skills, under which limits
-teams/<slug>/TEAM.md          a composition: a manager agent plus the agents and skills it runs
-.paperclip.yaml               runtime per agent (adapter, model, effort) for Paperclip
 vendor/<pack>/                third-party skill packs, as git submodules at a pinned commit
 ```
 
-Skills, agents and teams are flat directories named by slug. Nothing nests: a
+Skills and agents are flat directories named by slug. Nothing nests: a
 pipeline's stage skills live in `skills/` like any other skill, so other pipelines
 can reuse them.
 
@@ -73,8 +69,8 @@ metadata:
 - **`metadata.sources`**: upstream provenance, when the skill is adapted.
 
 **Frontmatter style is part of the contract.** Real YAML parsers (Claude Code,
-Codex) and minimal ones read these files. Paperclip's reads a `>` folded string as
-a literal `>`, and `[a, b]` as one string. In the portable style, both kinds read
+Codex) and minimal ones read these files. Minimal readers take a `>` folded string as
+a literal `>` and `[a, b]` as one string. In the portable style, both kinds read
 the same:
 
 - maps in block style;
@@ -130,16 +126,13 @@ runtime's strongest, mid-tier and fastest models in your own config.
 
 ## Agents
 
-An agent is a role. `AGENTS.md` follows the Agent Companies spec. The frontmatter
-says who the agent is and which skills it may use; the body is its standing
+An agent is a role. The frontmatter says who the agent is, which skills it may use and its access level; the body is its standing
 instructions.
 
 ```yaml
 ---
 name: Reviewer
-title: Code reviewer
 description: Reviews one diff for one review lane. Report-only.
-reportsTo: conductor
 skills: ["deep-code-review", "rust-review"]
 metadata:
   access: read-only     # read-only | worktree | publish
@@ -153,17 +146,13 @@ metadata:
   - `worktree`: writes and commits inside the worktree it was handed. Never pushes.
   - `publish`: may push and open PRs. Only the conductor gets this, and only after a
     human approves.
-- `reportsTo` is the slug of another agent, or `null`.
-- **Runtime belongs in `.paperclip.yaml`, not in `AGENTS.md`.** That covers the
-  adapter, model and effort. The spec keeps vendor config out of the portable
-  package. Every agent must have an entry there. Write `.paperclip.yaml` in block
-  style only.
+- **Runtime stays out of `AGENTS.md`.** Adapter, model and effort belong to whatever
+  runs the role (for example a tier table), not to this repo.
 
-## Teams and pipelines
+## Pipelines
 
-A pipeline is a team: a **conductor** agent that runs a pipeline skill, plus the
-agents the stages dispatch to. `TEAM.md` is the composition; the pipeline skill
-declares its stages:
+A pipeline is a **conductor** agent that runs a pipeline skill, plus the agents
+the stages dispatch to. The pipeline skill declares its stages:
 
 ```yaml
 metadata:
@@ -178,7 +167,7 @@ metadata:
 Every stage's `agent` and `skill` must resolve. To add a stage, write its skill, add
 one line, and route its verdicts in the pipeline skill's body. To build a different
 pipeline, such as bug triage, reuse the stage skills and agents in a new pipeline
-skill and team.
+skill.
 
 Run state does not live in any of these files. A pipeline records each stage as
 events on one durable run (see `run-ledger`), so any UI can show and resume it.
@@ -188,7 +177,7 @@ events on one durable run (see `run-ledger`), so any UI can show and resume it.
 Third-party skills live in `vendor/<pack>/` as git submodules, pinned to a commit
 and updated only on purpose (`git submodule update --remote vendor/<pack>`, then
 review the diff). Don't copy their files into `skills/`, and don't symlink them
-there: Paperclip and GitHub skill installers drop symlinks. The validator doesn't
+there: GitHub skill installers drop symlinks. The validator doesn't
 scan `vendor/` for private details or style, because that is upstream's code.
 
 ## Commits, branches and PRs
@@ -198,7 +187,7 @@ Every commit subject and PR title follows [Conventional Commits](https://www.con
 
 - `type` is one of `feat`, `fix`, `docs`, `style`, `refactor`, `perf`, `test`, `build`, `ci`,
   `chore`, `revert`. Use `docs`, never `doc`.
-- `scope` is the skill, agent, team or top-level area the change touches (`run-ledger`,
+- `scope` is the skill, agent or top-level area the change touches (`run-ledger`,
   `deep-code-review`, `vendor`, `conventions`). Leave it out when the change spans several.
 - `description` is lower case, imperative, with no trailing period.
 - One logical change per commit. A commit that changes behaviour says why in its body.
