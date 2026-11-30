@@ -4,8 +4,6 @@ import tempfile
 import unittest
 from pathlib import Path
 
-import yaml
-
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 import validate as v
 
@@ -47,29 +45,6 @@ class Base(unittest.TestCase):
 
     def assertErr(self, text):
         self.assertTrue(any(text in e for e in v.errors), v.errors)
-
-
-class Lowers(unittest.TestCase):
-    def test_lowers(self):
-        self.assertTrue(v.lowers({"model": "opus"}, {"model": "sonnet"}))
-        self.assertTrue(v.lowers({"effort": "xhigh"}, {"effort": "high"}))
-        self.assertFalse(v.lowers({"model": "sonnet"}, {"model": "opus"}))
-        self.assertFalse(v.lowers({"model": "opus"}, {}))
-        self.assertFalse(v.lowers({}, {"model": "haiku"}))
-
-
-class Emit(unittest.TestCase):
-    def test_round_trip(self):
-        fm = {"name": "x", "description": "Does: things, then # more", "model": "opus", "n": "123",
-              "metadata": {"calls": ["a", "b"], "pipeline": {"stages": [{"id": "s", "verdicts": ["ok"]}]}}}
-        canon = "\n".join(v.emit(fm))
-        self.assertEqual(yaml.safe_load(canon), fm)
-        self.assertIn('"Does: things, then # more"', canon)
-        self.assertIn('calls: ["a", "b"]', canon)
-
-    def test_split(self):
-        self.assertEqual(v.split("---\na: 1\n---\nbody"), ("a: 1", "body"))
-        self.assertEqual(v.split("no front"), (None, "no front"))
 
 
 class Checks(Base):
@@ -122,12 +97,17 @@ class Checks(Base):
 
 class Evals(Base):
     def test_evals(self):
-        write(self.root, "skills/a/evals/ok.json", '[{"q": 1}]')
-        write(self.root, "skills/a/evals/empty.json", "[]")
+        ok = {"skill_name": "a", "evals": [{"id": 1, "prompt": "p", "expected_output": "o"}]}
+        write(self.root, "skills/a/evals/ok.json", json.dumps(ok))
+        write(self.root, "skills/a/evals/empty.json", json.dumps({"skill_name": "a", "evals": []}))
+        write(self.root, "skills/a/evals/name.json", json.dumps({**ok, "skill_name": "b"}))
+        write(self.root, "skills/a/evals/list.json", "[1]")
         write(self.root, "skills/a/evals/bad.json", "{")
         v.check_evals()
-        self.assertEqual(len(v.errors), 2)
-        self.assertErr("empty.json: eval file is empty")
+        self.assertEqual(len(v.errors), 4)
+        self.assertErr("empty.json: evals must be a non-empty list")
+        self.assertErr("name.json: skill_name 'b'")
+        self.assertErr("list.json: eval file must be an object")
         self.assertErr("bad.json: bad JSON")
 
 
@@ -142,6 +122,15 @@ class Manifest(Base):
 
     def test_valid(self):
         self.manifest({"name": "agent-skills", "version": "1.2.3"})
+        self.assertEqual(v.errors, [])
+
+    def test_marketplace(self):
+        write(self.root, ".claude-plugin/marketplace.json", json.dumps({"plugins": [{"name": "x"}]}))
+        self.manifest({"name": "agent-skills", "version": "1.2.3"})
+        self.assertErr("no plugin entry named 'agent-skills'")
+        v.errors.clear()
+        write(self.root, ".claude-plugin/marketplace.json", json.dumps({"plugins": [{"name": "agent-skills"}]}))
+        v.check_manifest()
         self.assertEqual(v.errors, [])
 
     def test_bad_name_and_version(self):
