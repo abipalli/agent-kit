@@ -12,6 +12,7 @@ push.
 ## Layout
 
 ```text
+.claude-plugin/               Claude Code plugin and marketplace manifests
 skills/<slug>/SKILL.md        a method: what to do and how
 skills/<slug>/{scripts,references,assets,evals}/   optional, next to the skill that uses them
 agents/<slug>/AGENTS.md       a role: who does it, with which skills, under which limits
@@ -179,6 +180,12 @@ and updated only on purpose (`git submodule update --remote vendor/<pack>`, then
 review the diff). Don't copy their files into `skills/`, and don't symlink them
 there: GitHub skill installers drop symlinks. The validator doesn't
 scan `vendor/` for private details or style, because that is upstream's code.
+
+## Versioning
+
+The version lives in `.claude-plugin/plugin.json`. Claude Code caches
+plugins by version, so installed users only get a change after a bump. Bump it for every
+change that should reach them: new, removed or renamed skills or agents, and changed behaviour.
 
 ## Commits, branches and PRs
 
