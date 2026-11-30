@@ -41,6 +41,10 @@ How to dispatch depends on the runtime:
 
 - **Claude Code:** the Agent tool, with the role's instructions and model in the
   prompt.
+- **Orca:** a worker under this session, never a new top-level workspace:
+  `worker-start --worktree current` for read-only roles, `--worktree new-child`
+  for a builder or local spike, whose child worktree replaces the `git worktree
+  add` in its stage. This placement wins over the Orca guide's defaults.
 - **Anything else:** a subagent or session with the same contract.
 
 ## Stages
