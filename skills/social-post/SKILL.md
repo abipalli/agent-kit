@@ -33,6 +33,8 @@ Brand specifics (voice, audience, thesis, case library, permissions) are not in 
 7. Own visual (photo, screenshot, document), not a link card.
 8. Never ask for engagement: no "comment YES", code words, tagging for reach, pods.
 
+Context rule: the reader has never heard of the brand, the client or the tool. Anonymising a client must not strip the context; describe them by need and give one everyday example of what the thing does.
+
 ## Post types
 
 | # | Type | Outline | Case lens |
@@ -72,7 +74,7 @@ If the brand's case library tags lenses, use them to pick the type.
 2. One person, one process, one before → after number.
 3. Every number labelled measured / pilot / estimate, with a period.
 4. Says what AI isn't trusted with, or where it went wrong.
-5. Advice applicable to the reader's own business.
+5. Advice applicable to the reader's own business, and a stranger understands in the first three paragraphs who is speaking, what was built and for whom, with every term of art defined or replaced (cold-reader test: could a bakery owner retell it?).
 6. 150–400 words, paragraphs of 1–3 sentences.
 7. Own visual specified, free of private names.
 8. No "AI replaced people" / "digital employees".
