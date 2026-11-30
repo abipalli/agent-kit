@@ -102,7 +102,18 @@ linked skill adds its description to your context.
 
 ## Install
 
-### Claude Code, Codex, Cursor
+### Claude Code plugin
+
+```text
+/plugin marketplace add abipalli/agent-skills
+/plugin install agent-skills@agent-skills
+```
+
+This installs every skill and agent in the repo. Vendored callees such as
+`ponytail-review` are not part of the plugin: install them separately from their
+[pack](#vendored-skill-packs).
+
+### Codex, Cursor, or a subset in Claude Code
 
 Clone with submodules, then link the skills you want into your agent's skills
 directory:

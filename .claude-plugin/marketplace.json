@@ -1,0 +1,11 @@
+{
+  "name": "agent-skills",
+  "owner": { "name": "abipalli" },
+  "plugins": [
+    {
+      "name": "agent-skills",
+      "source": "./",
+      "description": "Skills, agent roles and a delivery pipeline for coding agents."
+    }
+  ]
+}
