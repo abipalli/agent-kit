@@ -9,3 +9,4 @@ jobs:
           submodules: true
       - run: pip install pyyaml
       - run: python3 scripts/validate.py --test && python3 scripts/validate.py
+      - run: python3 -m unittest discover tests

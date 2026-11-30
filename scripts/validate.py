@@ -166,6 +166,49 @@ def check_pipelines(skills, agents):
                 err(md, f"stage {sid}: {stage.get('skill')} is missing from metadata.calls")
 
 
+def check_evals():
+    for p in sorted(ROOT.glob("skills/*/evals/*.json")):
+        try:
+            data = json.loads(p.read_text())
+        except ValueError as e:
+            err(p, f"bad JSON: {e}")
+            continue
+        if not isinstance(data, dict):
+            err(p, "eval file must be an object")
+            continue
+        if data.get("skill_name") != p.parent.parent.name:
+            err(p, f"skill_name {data.get('skill_name')!r} must equal the skill directory name")
+        if not isinstance(data.get("evals"), list) or not data["evals"]:
+            err(p, "evals must be a non-empty list")
+
+
+def check_manifest():
+    p = ROOT / ".claude-plugin" / "plugin.json"
+    if not p.is_file():
+        return
+    try:
+        m = json.loads(p.read_text())
+    except ValueError as e:
+        err(p, f"bad JSON: {e}")
+        return
+    if not isinstance(m, dict):
+        err(p, "manifest must be an object")
+        return
+    if m.get("name") != "agent-skills":
+        err(p, f"name {m.get('name')!r} must be 'agent-skills'")
+    if not re.fullmatch(r"\d+\.\d+\.\d+(-[\w.]+)?(\+[\w.]+)?", str(m.get("version", ""))):
+        err(p, f"version {m.get('version')!r} is not semver")
+    mp = p.with_name("marketplace.json")
+    if mp.is_file():
+        try:
+            names = [e.get("name") for e in json.loads(mp.read_text()).get("plugins") or []]
+        except (ValueError, AttributeError) as e:
+            err(mp, f"bad marketplace manifest: {e}")
+            return
+        if m.get("name") not in names:
+            err(mp, f"no plugin entry named {m.get('name')!r}")
+
+
 def format_all():
     for p in sorted([*ROOT.glob("skills/*/SKILL.md"), *ROOT.glob("agents/*/AGENTS.md")]):
         front(p, fix=True)
@@ -213,6 +256,8 @@ if __name__ == "__main__":
     skills = check_skills()
     agents = check_agents(skills)
     check_pipelines(skills, agents)
+    check_evals()
+    check_manifest()
     check_tree()
     print(f"{len(skills)} skills, {len(agents)} agents, {len(VENDORED)} vendored skills")
     if external:
