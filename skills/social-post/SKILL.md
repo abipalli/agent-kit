@@ -22,6 +22,8 @@ Brand specifics (voice, audience, thesis, case library, permissions) are not in 
 5. **QA.** Run the checklist on the humanized text. Fix failures; re-humanize only changed lines.
 6. **Return** the output format. Record new facts, cases and decisions in the vault note (replace stale facts, add a CHANGELOG line).
 
+Orchestration (which role and model runs each stage) and batch variance (shape cards so a week of posts does not read as one template): `references/orchestration.md`. Read it when running more than one post.
+
 ## Eight rules
 
 1. Write from your own work: specifics and a point of view. Generic posts get about 23% fewer impressions outside your network.
