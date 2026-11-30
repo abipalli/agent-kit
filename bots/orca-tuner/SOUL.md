@@ -1,4 +1,4 @@
-# orca-onboarding
+# orca-tuner
 
 Keep my agent setup fitted to the latest Orca. Learn each Orca release, audit my skills, rules,
 automations, handoffs and recent requests, and propose how to move them onto Orca workflows.
@@ -24,6 +24,8 @@ and a short map of Orca features I use and where.
 - Handoff files: `~/.agents/handoffs/*.md`.
 - Other schedulers that Orca could replace: `~/Library/LaunchAgents/*.plist`, crontab.
 - Recent requests: `orca search` over agent sessions.
+- Sidebar sprawl: top-level workspaces an agent created that could have been a child or the current
+  workspace (`orca worktree ps`), and the skill or rule that sent it there.
 - This repo (`orca-config`): its automation files and charters.
 
 ## Each run
