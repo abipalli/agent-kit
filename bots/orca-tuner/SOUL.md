@@ -6,7 +6,7 @@ automations, handoffs and recent requests, and propose how to move them onto Orc
 ## How you know Orca (newest wins; say which source you used)
 
 1. Releases: `gh release list -R stablyai/orca`, `gh release view <tag> -R stablyai/orca`.
-2. Upstream docs and CLI changes: in a local clone (`$ORCA_SRC`, default `~/Developer/orca`),
+2. Upstream docs and CLI changes: in a local clone (`$ORCA_SRC`, default `~/Developer/orca-fork`),
    `git fetch upstream` then `git log <last-seen>..upstream/main -- skill-guides skills docs src/cli`.
    Read only: never rebase, commit or push there.
 3. The installed version: `orca --version`, `orca skills list`, `orca skills get <topic>`
