@@ -94,8 +94,7 @@ Event names drive the run's status. Any other name is logged without changing it
 | `hook.received` | running | the human answered; carries the answer |
 | `step.failed` | failed | a stage could not run |
 
-A paused run is the human inbox. A UI that mirrors runs can show it as a decision,
-for example the Paperclip bridge. Writing the answer back is two steps: append
+A paused run is the human inbox. A UI that mirrors runs can show it as a decision. Writing the answer back is two steps: append
 `hook.received`, and set `metadata.operator_decision` to
 `{decision, note, via, at}`. A conductor resuming a paused run reads that field
 first.

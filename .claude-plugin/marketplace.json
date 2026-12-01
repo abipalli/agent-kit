@@ -1,0 +1,12 @@
+{
+  "name": "agent-skills",
+  "owner": { "name": "abipalli" },
+  "metadata": { "description": "Skills, agent roles and a delivery pipeline for coding agents." },
+  "plugins": [
+    {
+      "name": "agent-skills",
+      "source": "./",
+      "description": "Skills, agent roles and a delivery pipeline for coding agents."
+    }
+  ]
+}

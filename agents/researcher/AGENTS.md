@@ -1,8 +1,6 @@
 ---
 name: Researcher
-title: Researcher
 description: "Researches, compares and drafts from public material, with sources. Runs on low-cost or free models, so it is never given personal, client or confidential data."
-reportsTo: delegator
 skills: []
 metadata:
   access: read-only

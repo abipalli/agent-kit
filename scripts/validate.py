@@ -35,7 +35,7 @@ def err(path, msg):
 
 
 # Frontmatter is read by real YAML parsers (Claude Code, Codex) and by minimal ones
-# (Paperclip reads `>` as a literal ">" and `[a, b]` as a string). The portable
+# (minimal ones read `>` as a literal ">" and `[a, b]` as a string). The portable
 # style below parses identically in both: maps in block style, strings plain or
 # JSON-quoted on one line, lists as JSON arrays (one item per line for objects).
 PLAIN = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._/@()+-]*")
@@ -134,8 +134,6 @@ def check_skills():
 
 
 def check_agents(skills):
-    runtime = yaml.safe_load((ROOT / ".paperclip.yaml").read_text()) or {}
-    configured = (runtime.get("agents") or {}).keys()
     agents = {}
     for d in sorted((ROOT / "agents").iterdir()):
         md = d / "AGENTS.md"
@@ -151,11 +149,6 @@ def check_agents(skills):
         for s in fm.get("skills") or []:
             if s not in skills and s not in VENDORED:
                 external.add(s)
-        if d.name not in configured:
-            err(md, "no runtime entry under agents: in .paperclip.yaml")
-    for name in configured:
-        if name not in agents:
-            errors.append(f".paperclip.yaml: agent {name!r} has no agents/{name}/AGENTS.md")
     return agents
 
 
@@ -171,16 +164,53 @@ def check_pipelines(skills, agents):
                 err(md, f"stage {sid}: skill {stage.get('skill')!r} is not in skills/")
             if stage.get("skill") not in (meta.get("calls") or []):
                 err(md, f"stage {sid}: {stage.get('skill')} is missing from metadata.calls")
-    for md in sorted((ROOT / "teams").glob("*/TEAM.md")):
-        fm = front(md)
-        for ref in [fm.get("manager")] + (fm.get("includes") or []):
-            if not ref or not (md.parent / ref).resolve().is_file():
-                err(md, f"{ref!r} does not resolve to a file")
+
+
+def check_evals():
+    for p in sorted(ROOT.glob("skills/*/evals/*.json")):
+        try:
+            data = json.loads(p.read_text())
+        except ValueError as e:
+            err(p, f"bad JSON: {e}")
+            continue
+        if not isinstance(data, dict):
+            err(p, "eval file must be an object")
+            continue
+        if data.get("skill_name") != p.parent.parent.name:
+            err(p, f"skill_name {data.get('skill_name')!r} must equal the skill directory name")
+        if not isinstance(data.get("evals"), list) or not data["evals"]:
+            err(p, "evals must be a non-empty list")
+
+
+def check_manifest():
+    p = ROOT / ".claude-plugin" / "plugin.json"
+    if not p.is_file():
+        return
+    try:
+        m = json.loads(p.read_text())
+    except ValueError as e:
+        err(p, f"bad JSON: {e}")
+        return
+    if not isinstance(m, dict):
+        err(p, "manifest must be an object")
+        return
+    if m.get("name") != "agent-skills":
+        err(p, f"name {m.get('name')!r} must be 'agent-skills'")
+    if not re.fullmatch(r"\d+\.\d+\.\d+(-[\w.]+)?(\+[\w.]+)?", str(m.get("version", ""))):
+        err(p, f"version {m.get('version')!r} is not semver")
+    mp = p.with_name("marketplace.json")
+    if mp.is_file():
+        try:
+            names = [e.get("name") for e in json.loads(mp.read_text()).get("plugins") or []]
+        except (ValueError, AttributeError) as e:
+            err(mp, f"bad marketplace manifest: {e}")
+            return
+        if m.get("name") not in names:
+            err(mp, f"no plugin entry named {m.get('name')!r}")
 
 
 def format_all():
-    for p in sorted([*ROOT.glob("skills/*/SKILL.md"), *ROOT.glob("agents/*/AGENTS.md"),
-                     *ROOT.glob("teams/*/TEAM.md"), ROOT / "COMPANY.md"]):
+    for p in sorted([*ROOT.glob("skills/*/SKILL.md"), *ROOT.glob("agents/*/AGENTS.md")]):
         front(p, fix=True)
 
 
@@ -189,7 +219,7 @@ def check_tree():
         if ".git" in p.parts or "vendor" in p.relative_to(ROOT).parts[:1]:
             continue  # vendor/ is third-party code at a pinned commit
         if p.is_symlink():
-            err(p, "symlink: Paperclip and GitHub skill installers drop these, commit real files")
+            err(p, "symlink: GitHub skill installers drop these, commit real files")
         elif p.is_file() and p.suffix in {".md", ".py", ".json", ".yaml", ".yml", ".sh", ".txt"}:
             if p.name in {"LICENSE", "NOTICE"} or p == Path(__file__).resolve():
                 continue
@@ -226,6 +256,8 @@ if __name__ == "__main__":
     skills = check_skills()
     agents = check_agents(skills)
     check_pipelines(skills, agents)
+    check_evals()
+    check_manifest()
     check_tree()
     print(f"{len(skills)} skills, {len(agents)} agents, {len(VENDORED)} vendored skills")
     if external:

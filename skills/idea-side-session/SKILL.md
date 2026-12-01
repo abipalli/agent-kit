@@ -10,8 +10,7 @@ metadata:
 # Idea side session
 
 A front end to `feature-pipeline` for ideas that arrive mid-task. The main session keeps its
-thread; each idea gets its own herdr tab and its own pipeline run, so it can be resumed, shown in
-Paperclip, and built later with `feature-pipeline` from where it stopped.
+thread; each idea gets its own herdr tab and its own pipeline run, so it can be resumed, and built later with `feature-pipeline` from where it stopped.
 
 ## 1. Catch it
 
@@ -65,7 +64,7 @@ Read the register as the scoper would, then follow `stage-scope`:
 - its first slice is the `rescoped` brief, the rest `deferred_remainder`.
 
 Return the stage's verdict. `need_more_information` goes to the user (AskUserQuestion, or
-`hook.waiting` so it shows in the Paperclip inbox); rerun scope with the answers.
+`hook.waiting`); rerun scope with the answers.
 
 ## 6. Backlog or build
 
