@@ -135,6 +135,11 @@ list in each `SKILL.md` names what a skill needs.
 To keep it in a dotfiles repo, add this repo as a submodule and link from there.
 Update it with `git submodule update --remote`.
 
+## Orca bots and automations
+
+[`orca/`](orca/README.md) holds bot charters and `orca automations create` scripts.
+`orca/install.sh` creates each automation Orca doesn't have yet.
+
 ## Contributing
 
 1. Read [CONVENTIONS.md](CONVENTIONS.md). The rules that matter most:
