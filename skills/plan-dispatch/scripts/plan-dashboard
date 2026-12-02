@@ -1,0 +1,131 @@
+#!/usr/bin/env python3
+"""Render $PLANS_DIR/<date>.md (default ~/.agents/plans) into $PLANS_DIR/dashboard.html (self-refreshing).
+
+Item status is the marker at the start of an item: "✅ done ·", "🔄 running ·", "⛔ blocked ·", "⏸ <why> ·".
+No marker means open. Run with --check for the self-test.
+"""
+import datetime
+import html
+import os
+import pathlib
+import re
+import sys
+
+PLANS = pathlib.Path(os.environ.get("PLANS_DIR", pathlib.Path.home() / ".agents" / "plans")).expanduser()
+OUT = PLANS / "dashboard.html"
+STATUSES = [("✅", "done"), ("🔄", "running"), ("⛔", "blocked"), ("⏸", "paused")]
+TABLE_SECTIONS = ("Must · high", "Must · medium", "Nice")
+LIST_SECTIONS = ("Would like", "Agent queue", "Not today")
+
+
+def status_of(text):
+    for mark, name in STATUSES:
+        if text.startswith(mark):
+            return name, text.split("·", 1)[1].strip() if "·" in text else text[len(mark):].strip()
+    return "open", text
+
+
+def inline(md):
+    s = html.escape(md, quote=False)
+    s = re.sub(r"\[([^\]]+)\]\(([^)\s]+)\)", r'<a href="\2">\1</a>', s)
+    s = re.sub(r"`([^`]+)`", r"<code>\1</code>", s)
+    return re.sub(r"\*\*([^*]+)\*\*", r"<b>\1</b>", s)
+
+
+def parse(md):
+    sections, name = {}, None
+    for line in md.splitlines():
+        if line.startswith("## "):
+            name = line[3:].strip()
+            sections[name] = []
+        elif name:
+            sections[name].append(line)
+    items = []
+    for sec, lines in sections.items():
+        base = next((t for t in TABLE_SECTIONS + LIST_SECTIONS if sec.startswith(t)), None)
+        if base in TABLE_SECTIONS:
+            for line in lines:
+                cells = [c.strip() for c in line.strip().strip("|").split("|")]
+                if len(cells) >= 4 and cells[0].isdigit():
+                    st, text = status_of(cells[1])
+                    items.append({"sec": base, "n": cells[0], "status": st, "text": text,
+                                  "mode": cells[3], "part": cells[4] if len(cells) > 4 else ""})
+        elif base in LIST_SECTIONS:
+            for line in lines:
+                if line.startswith("- "):
+                    st, text = status_of(line[2:].strip())
+                    items.append({"sec": base, "n": "", "status": st, "text": text, "mode": "", "part": ""})
+    updates = [l[2:] for l in sections.get("Updates", []) if l.startswith("- ")]
+    title = next((l[2:] for l in md.splitlines() if l.startswith("# ")), "Daily plan")
+    return title, items, updates
+
+
+def render(title, items, updates, src):
+    counted = [i for i in items if i["sec"] in TABLE_SECTIONS]
+    counts = {s: sum(i["status"] == s for i in counted) for _, s in STATUSES}
+    counts["open"] = sum(i["status"] == "open" for i in counted)
+    pct = round(100 * counts["done"] / len(counted)) if counted else 0
+    rows = []
+    for sec in TABLE_SECTIONS + LIST_SECTIONS:
+        group = [i for i in items if i["sec"] == sec]
+        if not group:
+            continue
+        rows.append(f"<h2>{html.escape(sec)}</h2><ul>")
+        for i in group:
+            n = f'<span class="n">#{i["n"]}</span>' if i["n"] else ""
+            part = f'<div class="part">{i["mode"]} {inline(i["part"])}</div>' if i["part"] else ""
+            rows.append(f'<li class="{i["status"]}"><span class="chip">{i["status"]}</span>{n}'
+                        f'<div class="t">{inline(i["text"])}{part}</div></li>')
+        rows.append("</ul>")
+    ups = "".join(f"<li>{inline(u)}</li>" for u in reversed(updates)) or "<li>none yet</li>"
+    stamp = datetime.datetime.fromtimestamp(src.stat().st_mtime).strftime("%H:%M:%S") if src.exists() else "-"
+    chips = " · ".join(f"{counts[s]} {s}" for s in ("done", "running", "blocked", "paused", "open"))
+    return f"""<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="30">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Plan dashboard</title>
+<style>
+:root{{--bg:#fafaf9;--fg:#1c1917;--mut:#78716c;--line:#e7e5e4;--done:#15803d;--run:#1d4ed8;--blk:#b91c1c;--pau:#a16207;--open:#57534e}}
+@media (prefers-color-scheme:dark){{:root{{--bg:#1c1917;--fg:#f5f5f4;--mut:#a8a29e;--line:#44403c;--done:#4ade80;--run:#93c5fd;--blk:#fca5a5;--pau:#fcd34d;--open:#d6d3d1}}}}
+body{{background:var(--bg);color:var(--fg);font:14px/1.5 system-ui,sans-serif;margin:0;padding:16px;max-width:980px}}
+a{{color:inherit}} code{{font-size:12px;background:var(--line);padding:0 4px;border-radius:4px}}
+h1{{font-size:20px;margin:0}} h2{{font-size:13px;text-transform:uppercase;letter-spacing:.06em;color:var(--mut);margin:20px 0 6px}}
+.meta{{color:var(--mut);margin:4px 0 10px}} .bar{{height:8px;background:var(--line);border-radius:4px;overflow:hidden}}
+.bar i{{display:block;height:100%;width:{pct}%;background:var(--done)}}
+ul{{list-style:none;padding:0;margin:0}} li{{display:flex;gap:8px;padding:6px 0;border-bottom:1px solid var(--line);align-items:baseline}}
+.chip{{font-size:11px;min-width:58px;text-align:center;border:1px solid currentColor;border-radius:9px;padding:0 6px}}
+.n{{color:var(--mut);min-width:28px}} .t{{flex:1;min-width:0;overflow-wrap:anywhere}} .part{{color:var(--mut);font-size:12px}}
+.done .chip{{color:var(--done)}} .done .t{{opacity:.6}} .running .chip{{color:var(--run)}} .blocked .chip{{color:var(--blk)}}
+.paused .chip{{color:var(--pau)}} .open .chip{{color:var(--open)}} .ups li{{display:list-item;margin-left:16px;list-style:disc}}
+</style>
+<h1>{inline(title.lstrip("# "))}</h1>
+<div class="meta">{chips} · {pct}% of Must + Nice done · plan saved {stamp} · <code>{html.escape(src.name)}</code></div>
+<div class="bar"><i></i></div>
+{''.join(rows)}
+<h2>Updates (latest first)</h2><ul class="ups">{ups}</ul>
+"""
+
+
+def main():
+    if "--check" in sys.argv:
+        md = ("# Daily plan\n## Must · high\n| # | Item | Why | Mode | Your part | Est |\n|---|---|---|---|---|---|\n"
+              "| 1 | ✅ done · [A](http://a) x | y | 🤝 | z | S |\n| 2 | plain | y | 🧑 | z | S |\n"
+              "## Agent queue (go)\n- 🔄 running · **w** brief\n## Updates\n- 09:00 started w\n")
+        t, items, ups = parse(md)
+        assert [(i["n"], i["status"]) for i in items] == [("1", "done"), ("2", "open"), ("", "running")], items
+        assert items[0]["text"].startswith("[A]") and ups == ["09:00 started w"]
+        page = render(t, items, ups, pathlib.Path("x.md"))
+        assert "50% of Must" in page and '<a href="http://a">A</a>' in page
+        print("ok")
+        return
+    src = PLANS / f"{datetime.date.today():%Y-%m-%d}.md"
+    if not src.exists():
+        dated = sorted(p for p in PLANS.glob("20??-??-??.md"))
+        if not dated:
+            return
+        src = dated[-1]
+    page = render(*parse(src.read_text()), src)
+    if not OUT.exists() or OUT.read_text() != page:
+        OUT.write_text(page)
+
+
+if __name__ == "__main__":
+    main()

@@ -96,6 +96,12 @@ The standing roster for a company run by agents:
 Code goes to the conductor, research to the researcher, and anything that spends,
 sends or commits goes to a person.
 
+### Daily coordination
+
+| Skill | Tier | Use it to |
+| :--- | :--- | :--- |
+| [`plan-dispatch`](skills/plan-dispatch/SKILL.md) | inherits | split the day into a plan workspace and a dispatch workspace, with status rolled back into the plan and a live dashboard |
+
 ### Vendored skill packs
 
 Third-party packs live under `vendor/` as git submodules pinned to a known
