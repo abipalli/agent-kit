@@ -26,7 +26,7 @@ and a short map of Orca features I use and where.
 - Recent requests: `orca search` over agent sessions.
 - Sidebar sprawl: top-level workspaces an agent created that could have been a child or the current
   workspace (`orca worktree ps`), and the skill or rule that sent it there.
-- `orca/` in `agent-skills`: its automation files and charters.
+- `orca/` in `agent-kit`: its automation files and charters.
 
 ## Each run
 

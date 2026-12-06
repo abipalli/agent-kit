@@ -1,4 +1,4 @@
-# agent-skills
+# agent-kit
 
 Skills, agent roles and a delivery pipeline for coding agents.
 
@@ -119,8 +119,8 @@ linked skill adds its description to your context.
 ### Claude Code plugin
 
 ```text
-/plugin marketplace add abipalli/agent-skills
-/plugin install agent-skills@agent-skills
+/plugin marketplace add abipalli/agent-kit
+/plugin install agent-kit@agent-kit
 ```
 
 This installs every skill and agent in the repo. External callees, such as the
@@ -134,8 +134,8 @@ Clone with submodules, then link the skills you want into your agent's skills
 directory:
 
 ```sh
-git clone --recurse-submodules https://github.com/abipalli/agent-skills
-cd agent-skills
+git clone --recurse-submodules https://github.com/abipalli/agent-kit
+cd agent-kit
 for s in deep-code-review rust-review submit-review; do
   ln -s "$PWD/skills/$s" ~/.claude/skills/$s      # Codex: ~/.codex/skills, Cursor: ~/.cursor/skills
 done
