@@ -121,15 +121,15 @@ class Manifest(Base):
         self.assertEqual(v.errors, [])
 
     def test_valid(self):
-        self.manifest({"name": "agent-skills", "version": "1.2.3"})
+        self.manifest({"name": "agent-kit", "version": "1.2.3"})
         self.assertEqual(v.errors, [])
 
     def test_marketplace(self):
         write(self.root, ".claude-plugin/marketplace.json", json.dumps({"plugins": [{"name": "x"}]}))
-        self.manifest({"name": "agent-skills", "version": "1.2.3"})
-        self.assertErr("no plugin entry named 'agent-skills'")
+        self.manifest({"name": "agent-kit", "version": "1.2.3"})
+        self.assertErr("no plugin entry named 'agent-kit'")
         v.errors.clear()
-        write(self.root, ".claude-plugin/marketplace.json", json.dumps({"plugins": [{"name": "agent-skills"}]}))
+        write(self.root, ".claude-plugin/marketplace.json", json.dumps({"plugins": [{"name": "agent-kit"}]}))
         v.check_manifest()
         self.assertEqual(v.errors, [])
 
