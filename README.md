@@ -38,6 +38,7 @@ marks a skill that other skills call: it runs at its caller's tier (see
 | Skill | Tier | Use it to |
 | :--- | :--- | :--- |
 | [`human-copy`](skills/human-copy/SKILL.md) | inherits | write or edit copy that reads like a person wrote it, with a scanner for machine-sounding tells |
+| [`academic-paper`](skills/academic-paper/SKILL.md) | opus / high | write and review research papers on cryptography, consensus and TEEs, LaTeX included |
 
 ### Shipping
 
