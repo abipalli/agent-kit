@@ -1,0 +1,221 @@
+#!/usr/bin/env python3
+"""List every filesystem path a Claude Code session touched, with its current state.
+
+usage: session_paths.py <session-id | transcript.jsonl> [--json]
+       session_paths.py --skills [--json]     where each installed skill is defined
+       session_paths.py --selftest
+"""
+import json, os, re, subprocess, sys
+from pathlib import Path
+
+HOME = str(Path.home())
+PATH_RE = re.compile(r"""(?:~|\$HOME|/Users/[^/\s'"`]+|/home/[^/\s'"`]+|/private/tmp|/tmp|/opt|/var/folders|/etc)(?:/[^\s'"`;|&)<>,]*)?""")
+WRITE_CMDS = re.compile(r"\b(mkdir|cp|mv|ln|tee|touch|git\s+clone|git\s+worktree\s+add|git\s+bundle\s+create|install)\b")
+
+
+def find_transcript(arg):
+    p = Path(arg).expanduser()
+    if p.suffix == ".jsonl" and p.exists():
+        return p
+    hits = list(Path(HOME, ".claude/projects").glob(f"*/{arg}.jsonl"))
+    if not hits:
+        sys.exit(f"no transcript for session {arg}")
+    return hits[0]
+
+
+def expand(path, env):
+    path = re.sub(r"\$(\w+)|\$\{(\w+)\}", lambda m: env.get(m.group(1) or m.group(2), m.group(0)), path)
+    path = path.replace("$HOME", HOME)
+    return os.path.normpath(os.path.expanduser(path)).rstrip("/") or "/"
+
+
+def paths_from_bash(cmd):
+    """(path, written?) pairs from one shell command; resolves VAR=path set in the same command."""
+    # Heredoc bodies are file content, not commands: drop them, keep the line that opens them.
+    cmd = re.sub(r"<<-?\s*(['\"]?)(\w+)\1[^\n]*\n.*?\n\2(?=\n|$)", lambda m: m.group(0).split("\n", 1)[0], cmd, flags=re.S)
+    env, out = {}, []
+    for m in re.finditer(r"\b([A-Za-z_]\w*)=([~/$][^\s;&|]*)", cmd):
+        env[m.group(1)] = expand(m.group(2), env)
+    written = set()
+    for m in re.finditer(r">>?\s*([~/$][^\s;&|)]*)", cmd):          # redirections
+        written.add(expand(m.group(1), env))
+    for seg in re.split(r"&&|\|\||;|\n", cmd):
+        if WRITE_CMDS.search(seg):
+            toks = [t for t in re.findall(r"""[~/$][^\s'"`;|&)<>]*""", seg)]
+            if toks:
+                written.add(expand(toks[-1], env))                      # last path arg = destination
+    for m in PATH_RE.finditer(cmd):
+        p = expand(m.group(0), env)
+        out.append((p, p in written))
+    out += [(p, True) for p in written if p not in {q for q, _ in out}]
+    return out
+
+
+def collect(transcript):
+    seen = {}
+    for line in open(transcript):
+        try:
+            msg = json.loads(line).get("message", {})
+        except json.JSONDecodeError:
+            continue
+        content = msg.get("content")
+        for b in content if isinstance(content, list) else []:
+            if b.get("type") != "tool_use":
+                continue
+            inp, name = b.get("input", {}), b.get("name", "")
+            pairs = []
+            if name in ("Write", "Edit", "NotebookEdit", "MultiEdit") and inp.get("file_path"):
+                pairs = [(expand(inp["file_path"], {}), True)]
+            elif name in ("Bash", "Monitor") and inp.get("command"):
+                pairs = paths_from_bash(inp["command"])
+            for p, w in pairs:
+                e = seen.setdefault(p, {"path": p, "written": False, "tools": set()})
+                e["written"] |= w
+                e["tools"].add(name)
+    return seen
+
+
+def git_state(p):
+    d = p if os.path.isdir(p) and not os.path.islink(p) else os.path.dirname(p)
+    if not os.path.isdir(d):
+        return None, None
+    r = subprocess.run(["git", "-C", d, "rev-parse", "--show-toplevel"], capture_output=True, text=True)
+    if r.returncode:
+        return None, None
+    root = r.stdout.strip()
+    s = subprocess.run(["git", "-C", root, "status", "--porcelain", "--ignored", "--", p], capture_output=True, text=True).stdout
+    if not s:
+        return root, "clean"
+    code = s[:2]
+    return root, {"??": "untracked", "!!": "ignored"}.get(code, "modified")
+
+
+def zone(p, scratch):
+    if scratch and p.startswith(scratch):
+        return "scratchpad"
+    if p.startswith(("/tmp", "/private/tmp", "/var/folders")):
+        return "tmp"
+    for z in (".claude", ".agents", ".config", ".ssh", ".orca", "Library", ".gitconfig", ".local"):
+        if p.startswith(f"{HOME}/{z}"):
+            return "config"
+    return "other"
+
+
+def describe(entries, scratch):
+    rows = []
+    for e in entries.values():
+        p = e["path"]
+        # Already gone (deleted, or a parse artefact) means nothing left to prune.
+        if p in (HOME, "/", "/tmp", "/private/tmp", "/dev/null") or not os.path.lexists(p):
+            continue
+        kind = "missing" if not os.path.lexists(p) else "symlink" if os.path.islink(p) else "dir" if os.path.isdir(p) else "file"
+        root, gs = git_state(p) if kind != "missing" else (None, None)
+        rows.append({"path": p, "kind": kind, "written": e["written"], "zone": zone(p, scratch),
+                     "repo": root, "git": gs, "link_to": os.readlink(p) if kind == "symlink" else None,
+                     "tools": sorted(e["tools"])})
+    return sorted(rows, key=lambda r: (r["zone"], r["repo"] or "", r["path"]))
+
+
+def overlay_roots():
+    """Repos listed in ~/.agents/overlays (private context-specific trees): the employer tier."""
+    roots = set()
+    f = Path(HOME, ".agents/overlays")
+    for line in f.read_text().splitlines() if f.exists() else []:
+        line = line.split("context:", 1)[-1].strip()
+        if not line or line.startswith("#"):
+            continue
+        r = subprocess.run(["git", "-C", os.path.expanduser(line), "rev-parse", "--show-toplevel"], capture_output=True, text=True)
+        if not r.returncode:
+            roots.add(r.stdout.strip())
+    return roots
+
+
+def gh_visibility(remote):
+    """PUBLIC / PRIVATE / INTERNAL for a GitHub remote, trying every signed-in gh account."""
+    m = re.search(r"github[^:/]*[:/]([\w.-]+)/([\w.-]+?)(?:\.git)?$", remote)
+    if not m:
+        return ""
+    users = re.findall(r"account (\S+)", subprocess.run(["gh", "auth", "status"], capture_output=True, text=True).stdout
+                       + subprocess.run(["gh", "auth", "status"], capture_output=True, text=True).stderr)
+    for u in users or [""]:
+        tok = subprocess.run(["gh", "auth", "token"] + (["-u", u] if u else []), capture_output=True, text=True).stdout.strip()
+        v = subprocess.run(["gh", "api", f"repos/{m.group(1)}/{m.group(2)}", "-q", ".visibility"],
+                           capture_output=True, text=True, env=dict(os.environ, GH_TOKEN=tok)).stdout.strip()
+        if v:
+            return v.upper()
+    return ""
+
+
+def tier(remote, root, overlays):
+    if root in overlays:
+        return "employer"
+    if not remote:
+        return "local-only"
+    return "public" if gh_visibility(remote) == "PUBLIC" else "personal"
+
+
+def skill_sources():
+    rows, overlays, cache = [], overlay_roots(), {}
+    base = Path(HOME, ".agents/skills")
+    for d in sorted(base.iterdir()):
+        if not (d / "SKILL.md").exists():
+            continue
+        real = os.path.realpath(d)
+        r = subprocess.run(["git", "-C", real, "rev-parse", "--show-toplevel"], capture_output=True, text=True)
+        root = r.stdout.strip() if not r.returncode else None
+        remote = subprocess.run(["git", "-C", root, "remote", "get-url", "origin"], capture_output=True, text=True).stdout.strip() if root else ""
+        if root not in cache:
+            cache[root] = tier(remote, root, overlays)
+        t = cache[root]
+        rel = os.path.relpath(real, root) if root else real
+        if root and subprocess.run(["git", "-C", root, "ls-files", "--error-unmatch", "--", f"{rel}/SKILL.md"],
+                                   capture_output=True).returncode:
+            t = "untracked"  # sits in the repo's folder but git does not track it
+        rows.append({"skill": d.name, "repo": root, "remote": remote, "tier": t, "path": rel})
+    return rows
+
+
+def selftest():
+    cmd = 'S=/tmp/x/scratch; mkdir -p $S/a && cat > $S/a/f.md <<EOF\nhi\nEOF\ncp ~/src/y.txt /tmp/dest.txt; ls ~/Developer'
+    got = dict(paths_from_bash(cmd))
+    assert got["/tmp/x/scratch/a/f.md"] is True, got
+    assert got["/tmp/dest.txt"] is True, got
+    assert got[f"{HOME}/Developer"] is False, got
+    assert got[f"{HOME}/src/y.txt"] is False, got
+    body = "cat > /tmp/out.md <<'EOF'\nsee /tmp/not-a-path and ~/nope\nEOF\necho done"
+    got = dict(paths_from_bash(body))
+    assert "/tmp/out.md" in got and "/tmp/not-a-path" not in got, got
+    assert zone("/tmp/x/scratch/a", "/tmp/x/scratch") == "scratchpad"
+    assert tier("x", "/r", {"/r"}) == "employer"
+    assert tier("git@host:team/x.git", "/s", set()) == "personal"
+    assert tier("", "/s", set()) == "local-only"
+    print("selftest ok")
+
+
+if __name__ == "__main__":
+    if "--selftest" in sys.argv:
+        selftest(); sys.exit()
+    if "--skills" in sys.argv:
+        rows = skill_sources()
+        if "--json" in sys.argv:
+            print(json.dumps(rows, indent=1)); sys.exit()
+        for r in rows:
+            print(f"  {r['skill']:22} {r['tier']:10} {r['remote'] or r['repo'] or '-'}  ({r['path']})")
+        sys.exit()
+    if len(sys.argv) < 2:
+        sys.exit(__doc__)
+    t = find_transcript(sys.argv[1])
+    sid = t.stem
+    scratch = next((str(p) for r in ("/private/tmp", "/tmp") for p in Path(r).glob(f"claude-*/*/{sid}/scratchpad")), None)
+    rows = describe(collect(t), scratch)
+    if "--json" in sys.argv:
+        print(json.dumps({"session": sid, "transcript": str(t), "scratchpad": scratch, "paths": rows}, indent=1)); sys.exit()
+    print(f"session {sid}\ntranscript {t}\nscratchpad {scratch}\n")
+    cur = None
+    for r in rows:
+        if r["zone"] != cur:
+            cur = r["zone"]; print(f"## {cur}")
+        flag = "W" if r["written"] else "r"
+        extra = f" -> {r['link_to']}" if r["link_to"] else ""
+        g = f" [{r['git']} in {r['repo']}]" if r["repo"] else ""
+        print(f"  {flag} {r['kind']:7} {r['path']}{extra}{g}")

@@ -117,6 +117,7 @@ sends or commits goes to a person.
 | Skill | Tier | Use it to |
 | :--- | :--- | :--- |
 | [`vault`](skills/vault/SKILL.md) | inherits | load, query and update your persistent Markdown memory at `~/.agents/vault` |
+| [`session-prune`](skills/session-prune/SKILL.md) | opus / high | inventory what a session wrote, move what matters to its durable home, delete the rest |
 
 ### Vendored skill packs
 
