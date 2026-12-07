@@ -7,3 +7,6 @@
 [submodule "vendor/hyperframes"]
 	path = vendor/hyperframes
 	url = https://github.com/heygen-com/hyperframes
+[submodule "vendor/janestreet-agent-skills"]
+	path = vendor/janestreet-agent-skills
+	url = https://github.com/janestreet/agent_skills.git
