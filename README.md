@@ -112,6 +112,12 @@ sends or commits goes to a person.
 | :--- | :--- | :--- |
 | [`plan-dispatch`](skills/plan-dispatch/SKILL.md) | inherits | split the day into a plan workspace and a dispatch workspace, with status rolled back into the plan and a live dashboard |
 
+### Memory and session close-out
+
+| Skill | Tier | Use it to |
+| :--- | :--- | :--- |
+| [`vault`](skills/vault/SKILL.md) | inherits | load, query and update your persistent Markdown memory at `~/.agents/vault` |
+
 ### Vendored skill packs
 
 Third-party packs live under `vendor/` as git submodules pinned to a known
@@ -134,7 +140,7 @@ linked skill adds its description to your context.
 ```
 
 This installs every skill and agent in the repo. External callees, such as the
-vendored `ponytail-review` ([pack](#vendored-skill-packs)), `humanizer` and `vault`,
+vendored `ponytail-review` ([pack](#vendored-skill-packs)) and `humanizer`,
 are not part of the plugin: install them separately. `scripts/validate.py` lists them
 under "external skills".
 
