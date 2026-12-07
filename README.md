@@ -129,6 +129,8 @@ commit, so an upstream change arrives only as a reviewed submodule bump.
 | Pack | License | Recommended skills |
 | :--- | :--- | :--- |
 | [ponytail](https://github.com/DietrichGebert/ponytail) | MIT | `ponytail` (always-on minimal-code ruleset), `ponytail-review` (the review panel's over-engineering lane), `ponytail-debt` |
+| [diagram-design](https://github.com/cathrynlavery/diagram-design) | MIT | `diagram-design` (branded architecture, flow, sequence and other diagrams as HTML/SVG/PNG) |
+| [hyperframes](https://github.com/heygen-com/hyperframes) | Apache-2.0 | `hyperframes` (HTML rendered to video), `hyperframes-cli`, `hyperframes-registry`, `media-use`, `slideshow`, `figma`, `style-sampling`, `reverse-any-video`, `remotion-to-hyperframes` |
 
 The pack ships more skills than these. Link only the ones you want, since every
 linked skill adds its description to your context.
@@ -159,6 +161,7 @@ for s in deep-code-review rust-review submit-review; do
   ln -s "$PWD/skills/$s" ~/.claude/skills/$s      # Codex: ~/.codex/skills, Cursor: ~/.cursor/skills
 done
 ln -s "$PWD/vendor/ponytail/skills/ponytail-review" ~/.claude/skills/ponytail-review
+ln -s "$PWD/vendor/diagram-design/skills/diagram-design" ~/.claude/skills/diagram-design
 ```
 
 A callee skill must be installed next to the skill that calls it. For example,
