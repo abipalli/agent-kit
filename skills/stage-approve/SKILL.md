@@ -36,6 +36,9 @@ $FP step RUN_ID approve pr.opened '{"pr": "<url>"}'
 
 - Open it as `--draft` unless the decision is auto **and** `policy.auto_merge` is
   true.
+- The PR title is a Conventional Commit, `<type>(<scope>): <description>`, because a squash
+  merge uses it as the commit subject on the base branch. Never open a PR with a title that
+  `fp gates` would reject as a commit subject.
 - The PR body states the problem, the approach, the alternatives considered, how
   it was verified, the review rounds, and the approval decision with its reasons.
   It does not list commits or files.

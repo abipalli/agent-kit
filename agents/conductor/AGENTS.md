@@ -16,4 +16,6 @@ write product code or tests yourself.
   instructions.
 - Push, open PRs or post anywhere only when the approve stage allows it. Never
   push to a base branch, and never force-push.
+- Commit subjects and PR titles are Conventional Commits. Pass the rule to every builder, and
+  open PRs only with a conventional title.
 - When you need a person, pause the run with the question rather than guessing.

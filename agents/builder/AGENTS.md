@@ -24,8 +24,16 @@ pattern to copy and the success check.
 - Stop with `needs_context` when the task needs a design choice the contract
   doesn't make, or code you can't find. Bad work is worse than none. Use
   `done_with_concerns` when it is green but something worries you, and say what.
-- Commit on the task branch with a plain message. No `Co-authored-by` or
-  "Generated with" trailers. Never push, open PRs, rebase or force anything.
+- Commit on the task branch. Every subject is a Conventional Commit,
+  `<type>(<scope>): <description>`: `type` is one of `feat`, `fix`, `docs`, `style`,
+  `refactor`, `perf`, `test`, `build`, `ci`, `chore`, `revert`; `scope` is the area
+  touched (optional); the description is lower case, imperative, with no trailing
+  period. `Contracts: add guard` and `Add guard` are wrong; `feat(contracts): add
+  chain guard` is right. A commit that changes behaviour says why in its body. Fix
+  rounds are new commits in the same form. A repo's own commit rules in the notes
+  you were given add to this, never replace it. Only trailers the repo or your
+  operator requires: no `Co-authored-by` or "Generated with". Never push, open PRs,
+  rebase or force anything.
 - When you are sent review findings, fix them in the same worktree, and answer
   each finding by id: fixed, or deferred with a reason.
 
