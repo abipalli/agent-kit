@@ -82,6 +82,16 @@ feature-pipeline
   pipeline skill that declares its stages. See
   [Pipelines](CONVENTIONS.md#pipelines).
 
+### Planning
+
+| Skill | Tier | Use it to |
+| :--- | :--- | :--- |
+| [`backlog-triage`](skills/backlog-triage/SKILL.md) | opus / high | review finished work and timelines, scope work into tickets, triage the backlog with kind (`feel`, `think`, `do`), priority and milestone markers, and register the tickets |
+
+The `scoper` runs the read-only modes and returns a triage record; registering tickets needs tracker
+write access, so a conductor or a person applies it. Automation takes tickets that are `do`, have a
+milestone and have no open dependencies, by priority.
+
 ### Running a company
 
 The standing roster for a company run by agents:
