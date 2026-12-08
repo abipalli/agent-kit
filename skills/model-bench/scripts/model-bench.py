@@ -67,7 +67,7 @@ def post(body: dict, timeout: float = 600) -> tuple[dict, dict]:
         headers={"Authorization": f"Bearer {key()}", "Content-Type": "application/json"},
     )
     with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return json.load(resp), dict(resp.headers)
+        return json.load(resp), {k.lower(): v for k, v in resp.headers.items()}
 
 
 def stream(body: dict, timeout: float = 900) -> dict:
@@ -82,7 +82,7 @@ def stream(body: dict, timeout: float = 900) -> dict:
     first = first_content = None
     content, reasoning, usage, finish = [], [], {}, None
     with urllib.request.urlopen(req, timeout=timeout) as resp:
-        headers = dict(resp.headers)
+        headers = {k.lower(): v for k, v in resp.headers.items()}
         for raw in resp:
             line = raw.decode().strip()
             if not line.startswith("data:") or line == "data: [DONE]":
