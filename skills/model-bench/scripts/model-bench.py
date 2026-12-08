@@ -481,7 +481,7 @@ def run_case(model: str, suite: dict, case: dict, rep: int, run_id: str) -> dict
     text = r["message"].get("content") or ""
     out.update(total_s=r["total_s"], finish=r["finish"], served_by=r["served_by"],
                completion_tokens=r["usage"].get("completion_tokens"),
-               think_leak="<think>" in text, reply=text[:400])
+               think_leak="<think>" in text, reply=text if name == "graph" else text[:400])
     return out
 
 
