@@ -1,9 +1,9 @@
 {
-  "name": "agent-skills",
+  "name": "agent-kit",
   "version": "0.1.0",
   "description": "Skills, agent roles and a delivery pipeline for coding agents.",
   "license": "Apache-2.0",
   "author": { "name": "abipalli" },
-  "homepage": "https://github.com/abipalli/agent-skills",
-  "repository": "https://github.com/abipalli/agent-skills"
+  "homepage": "https://github.com/abipalli/agent-kit",
+  "repository": "https://github.com/abipalli/agent-kit"
 }

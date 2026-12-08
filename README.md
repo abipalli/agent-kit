@@ -1,4 +1,4 @@
-# agent-skills
+# agent-kit
 
 Skills, agent roles and a delivery pipeline for coding agents.
 
@@ -106,6 +106,12 @@ The standing roster for a company run by agents:
 Code goes to the conductor, research to the researcher, and anything that spends,
 sends or commits goes to a person.
 
+### Daily coordination
+
+| Skill | Tier | Use it to |
+| :--- | :--- | :--- |
+| [`plan-dispatch`](skills/plan-dispatch/SKILL.md) | inherits | split the day into a plan workspace and a dispatch workspace, with status rolled back into the plan and a live dashboard |
+
 ### Vendored skill packs
 
 Third-party packs live under `vendor/` as git submodules pinned to a known
@@ -123,8 +129,8 @@ linked skill adds its description to your context.
 ### Claude Code plugin
 
 ```text
-/plugin marketplace add abipalli/agent-skills
-/plugin install agent-skills@agent-skills
+/plugin marketplace add abipalli/agent-kit
+/plugin install agent-kit@agent-kit
 ```
 
 This installs every skill and agent in the repo. External callees, such as the
@@ -138,8 +144,8 @@ Clone with submodules, then link the skills you want into your agent's skills
 directory:
 
 ```sh
-git clone --recurse-submodules https://github.com/abipalli/agent-skills
-cd agent-skills
+git clone --recurse-submodules https://github.com/abipalli/agent-kit
+cd agent-kit
 for s in deep-code-review rust-review submit-review; do
   ln -s "$PWD/skills/$s" ~/.claude/skills/$s      # Codex: ~/.codex/skills, Cursor: ~/.cursor/skills
 done

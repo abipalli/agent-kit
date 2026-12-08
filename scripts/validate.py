@@ -194,8 +194,8 @@ def check_manifest():
     if not isinstance(m, dict):
         err(p, "manifest must be an object")
         return
-    if m.get("name") != "agent-skills":
-        err(p, f"name {m.get('name')!r} must be 'agent-skills'")
+    if m.get("name") != "agent-kit":
+        err(p, f"name {m.get('name')!r} must be 'agent-kit'")
     if not re.fullmatch(r"\d+\.\d+\.\d+(-[\w.]+)?(\+[\w.]+)?", str(m.get("version", ""))):
         err(p, f"version {m.get('version')!r} is not semver")
     mp = p.with_name("marketplace.json")
