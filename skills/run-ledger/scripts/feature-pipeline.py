@@ -55,6 +55,8 @@ MERGEABLE = "feature-delivery"
 # gh in command position (start, after ; & | ( or a newline, past VAR=x prefixes), not inside text.
 MERGE = re.compile(r"(?:^|[;&|(\n])\s*(?:\w+=\S*\s+)*(?:\S*/)?gh\s+pr\s+merge\b(?:\s+([^\s'\";&|)]+))?")
 REQUIRED = ("base", "lanes_dir", "branch_prefix", "gates")
+# Conventional Commits subject: type, optional (scope), optional !, then a lower-case description with no trailing period.
+COMMIT_SUBJECT = re.compile(r"^(?:feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(?:\([a-z0-9][a-z0-9._/-]*\))?!?: (?![A-Z\s])\S.*(?<![.\s])$")
 # File store: one JSON per run, shaped like LiteLLM's {run, events, messages} so a UI or a
 # later move to LiteLLM reads the same records.
 STORE_DIR = os.path.expanduser(os.environ.get("FP_STORE_DIR", "~/.local/state/feature-pipeline/runs"))
@@ -260,7 +262,8 @@ def decide(numstat, removed, review, gates, cfg, dirty=False, scope=None):
         why.append(f"review took {review.get('rounds', '?')} rounds (cap {max_rounds})")
     if cfg.get("defaulted"):
         why.append(f"no {CONFIG}: a person reviews repos without a policy")
-    bad = [g for g in cfg["gates"] if gates.get(g) != "pass"]
+    required = list(cfg["gates"]) + (["commits"] if pol.get("conventional_commits", True) else [])
+    bad = [g for g in required if gates.get(g) != "pass"]
     if bad:
         why.append("gates not passing: " + ", ".join(bad))
     for label, pats in pol.get("human_paths", {}).items():
@@ -273,13 +276,14 @@ def decide(numstat, removed, review, gates, cfg, dirty=False, scope=None):
         why.append(f"changes the pipeline's own config ({CONFIG})")
     if any(a is None for a, _, _ in numstat):
         why.append("binary files in diff")
-    size = sum((a or 0) + (d or 0) for a, d, _ in numstat)
-    if size > max_lines or len(paths) > max_files:
-        why.append(f"diff {size} lines / {len(paths)} files (cap {max_lines} / {max_files})")
+    counted = [(a, d, p) for a, d, p in numstat if not any(s in p for s in pol.get("size_exclude", []))]
+    size = sum((a or 0) + (d or 0) for a, d, _ in counted)
+    if size > max_lines or len(counted) > max_files:
+        why.append(f"diff {size} lines / {len(counted)} files (cap {max_lines} / {max_files})")
     return {
         "decision": "human" if why else "auto",
         "reasons": why or ["all auto-approve rules passed"],
-        "stats": {"lines": size, "files": len(paths)},
+        "stats": {"lines": size, "files": len(counted)},
     }
 
 
@@ -287,9 +291,21 @@ def git(wt, *args):
     return subprocess.run(["git", "-C", wt, *args], check=True, capture_output=True, text=True).stdout
 
 
+def bad_commit_subjects(wt, base):
+    """Subjects in base..HEAD that are not Conventional Commits (merge commits are skipped)."""
+    subjects = git(wt, "log", "--no-merges", "--format=%s", f"{base}..HEAD").splitlines()
+    return [s for s in subjects if not COMMIT_SUBJECT.match(s)]
+
+
 def run_gates(run_id):
     meta, cfg = job(run_id)
     results = {}
+    if cfg.get("policy", {}).get("conventional_commits", True):
+        bad = bad_commit_subjects(meta["worktree"], cfg["base"])
+        results["commits"] = "fail" if bad else "pass"
+        print(f"== commits: {results['commits']} (Conventional Commits: type(scope): description)")
+        for subject in bad:
+            print(f"   not conventional: {subject}")
     for name, cmd in cfg["gates"].items():
         p = subprocess.run(cmd, shell=True, cwd=meta["worktree"], capture_output=True, text=True)
         results[name] = "pass" if p.returncode == 0 else "fail"
@@ -384,7 +400,7 @@ def selftest(repos):
         },
     }
     ok = {"rounds": 1, "critical": 0, "high": 0, "open_medium": 0}
-    gates = {"check": "pass", "test": "pass"}
+    gates = {"check": "pass", "test": "pass", "commits": "pass"}
     small = [(10, 2, "src/ics.rs")]
     low = {"risk": "low", "verdict": "proceed", "sensitive_areas": [], "spikes": []}
     d = lambda *a, **k: decide(*a, **{"scope": low, **k})["decision"]
@@ -403,7 +419,16 @@ def selftest(repos):
     assert d(small, [], {**ok, "rounds": 4}, gates, cfg) == "human"
     assert d(small, [], {}, gates, cfg) == "human"
     assert d(small, [], ok, {**gates, "test": "fail"}, cfg) == "human"
-    assert d(small, [], ok, {"check": "pass"}, cfg) == "human"
+    assert d(small, [], ok, {"check": "pass", "commits": "pass"}, cfg) == "human"
+    assert d(small, [], ok, {**gates, "commits": "fail"}, cfg) == "human"
+    assert d(small, [], ok, {"check": "pass", "test": "pass"}, cfg) == "human"
+    assert d(small, [], ok, {"check": "pass", "test": "pass"}, {**cfg, "policy": {**cfg["policy"], "conventional_commits": False}}) == "auto"
+    for good in ("feat: add x", "fix(run-ledger): handle empty base", "feat(api)!: drop v1", "chore(contracts): pin erc-3643 deps",
+                 "docs: explain the 0.8.17 pragma", "revert: undo the guard"):
+        assert COMMIT_SUBJECT.match(good), good
+    for bad in ("Contracts: add chain guard", "Add chain guard", "feat: Add x", "feat: add x.", "feat:add x", "feat(): add x",
+                "doc: fix typo", "feat(Api): add x", "feat : add x", "fixup! feat: add x", "feat: "):
+        assert not COMMIT_SUBJECT.match(bad), bad
     for p in ("apps/ios/App.swift", "crates/auth/src/lib.rs", "crates/ai/Cargo.toml"):
         assert d([(1, 1, p)], [], ok, gates, cfg) == "human", p
     assert d(small, ['-    #[serde(rename = "x")]'], ok, gates, cfg) == "human"
@@ -418,6 +443,11 @@ def selftest(repos):
     assert d([(300, 1, "src/ics.rs")], [], ok, gates, cfg) == "human"
     assert d([(1, 0, f"docs/f{i}.md") for i in range(11)], [], ok, gates, cfg) == "human"
     assert d([(400, 0, "src/a.rs")], [], ok, gates, {**cfg, "policy": {"max_lines": 500}}) == "auto"
+    excl = {**cfg, "policy": {**cfg["policy"], "size_exclude": ["pnpm-lock.yaml"]}}
+    assert d([(5, 0, "src/a.rs"), (900, 20, "pnpm-lock.yaml")], [], ok, gates, excl) == "auto"
+    assert d([(5, 0, "src/a.rs"), (900, 20, "pnpm-lock.yaml")], [], ok, gates, cfg) == "human"
+    assert d([(300, 1, "src/a.rs"), (9, 0, "pnpm-lock.yaml")], [], ok, gates, excl) == "human"
+    assert d([(5, 0, "src/a.rs"), (9, 0, "pnpm-lock.yaml")], [], ok, gates, {**excl, "policy": {**excl["policy"], "human_paths": {"deps": ["pnpm-lock.yaml"]}}}) == "human"
     assert d([(1, 1, CONFIG)], [], ok, gates, cfg) == "human"
     assert merge_allowed({"approval": {"decision": "auto"}}, lambda: True) is None
     assert merge_allowed({"approval": {"decision": "auto"}}, lambda: False)

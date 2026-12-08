@@ -57,6 +57,9 @@ For each task whose dependencies are done, dispatch a `builder` with:
 - the task contract;
 - the success check;
 - the repo's `notes` from `.feature-pipeline.json`;
+- the commit rule: every commit subject is a Conventional Commit,
+  `<type>(<scope>): <description>` (`feat`, `fix`, `docs`, `style`, `refactor`, `perf`, `test`,
+  `build`, `ci`, `chore`, `revert`), lower case, imperative, no trailing period; fix rounds too;
 - the comment rule: match the file's comment style and sibling names; a comment says only what the
   code can't (no copied config values, no restating the code, no rationale, which goes in the PR body).
   Paste in `~/.agents/rules/code-comments.md` instead when it exists.
@@ -84,8 +87,11 @@ start while any task is red.
   in the brief or the design, so it goes back to scope, not another round.
 
 Once every task is merged into the lane, run `$FP gates RUN_ID`. It runs the repo's
-configured gates in the lane worktree and records the results. If it fails, the
-failing output goes back to the builder that owns the files.
+configured gates in the lane worktree, checks that every commit on the lane is a
+Conventional Commit (the `commits` gate), and records the results. If it fails, the
+failing output goes back to the builder that owns the files; a `commits` failure
+means the builder rewords its own commits (it is the one role allowed to rewrite
+them, and only its own unpushed ones).
 
 ## Record
 

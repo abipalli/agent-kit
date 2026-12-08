@@ -200,4 +200,6 @@ Every commit subject and PR title follows [Conventional Commits](https://www.con
 - One logical change per commit. A commit that changes behaviour says why in its body.
 - Branches are `<type>/<short-kebab-slug>`, with the same type as the work.
 - PR bodies follow the `pr` skill: Summary, Details, Testing, under 40 lines.
+- The pipeline enforces this: `fp gates` fails a lane whose commit subjects do not match, and the
+  `pr`, `stage-approve` and `merge` skills require a conventional PR title.
 - No agent attribution: no `Co-Authored-By` trailers and no "Generated with" footers.

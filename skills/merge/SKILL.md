@@ -54,6 +54,10 @@ Stop and report clearly if the PR is closed, already merged, or still a draft.
 If checks are failing or GitHub reports conflicts, do not approve-and-merge;
 explain the blocker in the final response.
 
+The PR title becomes the squash commit subject, so it must be a Conventional Commit,
+`<type>(<scope>): <description>`. If it is not, stop and report the title and a conventional
+rewrite; do not merge and do not retitle it yourself.
+
 Pending required checks are different from failures. If GitHub will not merge
 immediately only because required checks are pending, enable auto-merge after
 approval instead of polling indefinitely.

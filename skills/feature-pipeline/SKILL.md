@@ -147,6 +147,8 @@ stateDiagram-v2
   happens in worktrees under the config's `lanes_dir`.
 - Never post to an issue tracker or chat, and never push, without the approve
   stage's go-ahead.
+- Every commit subject and PR title is a Conventional Commit, `<type>(<scope>): <description>`.
+  The `commits` gate in `fp gates` fails the lane otherwise, and approval then goes to a person.
 - No AI attribution in commits or PRs: no `Co-authored-by` or "Generated with"
   trailers.
 - Spike code never lands. Spikes run in throwaway worktrees that the build stage
