@@ -21,7 +21,7 @@ $FP list [paused|running|completed|...]    # RUN_ID  status  repo  stage  title
 $FP show RUN_ID                            # run, metadata, events, messages
 $FP step RUN_ID <stage> <event> '<json>'   # append an event; merge the JSON into metadata
 $FP note RUN_ID <role> "<text>"            # a message: question, answer, review finding
-$FP gates RUN_ID                           # run the repo's gates in the run's worktree
+$FP gates RUN_ID                           # run the repo's gates and the commit-subject check in the run's worktree
 $FP approve RUN_ID                         # repo policy → exit 0 auto, exit 3 human
 $FP done RUN_ID '<json output>'            # mark completed
 $FP config <repo-dir>                      # effective repo config (defaults when no file)
@@ -165,8 +165,8 @@ cannot loosen its own rules. A diff that touches it always goes to a human.
 
 - A file must set `base`, `lanes_dir`, `branch_prefix` and `gates`. `lanes_dir` is
   relative to the main checkout.
-- Policy defaults: 300 lines, 10 files, 3 review rounds, `auto_merge: false`, and
-  no path rules.
+- Policy defaults: 300 lines, 10 files, 3 review rounds, `auto_merge: false`,
+  `conventional_commits: true`, no `size_exclude`, and no path rules.
 
 Auto-approve needs all of the following. Anything else goes to a human, and
 `fp approve` lists the reasons.
@@ -175,9 +175,14 @@ Auto-approve needs all of the following. Anything else goes to a human, and
   `rescoped`, and no spike had side effects.
 - **Review:** no critical or high findings, and every medium finding is either
   fixed or deferred with a reason, all within `max_rounds`.
-- **Gates:** every gate passes.
+- **Gates:** every gate passes, including the built-in `commits` gate: every non-merge commit
+  between `base` and `HEAD` has a [Conventional Commits](https://www.conventionalcommits.org)
+  subject (`<type>(<scope>): <description>`, lower-case description, no trailing period).
+  Set `policy.conventional_commits` to `false` to turn it off.
 - **Diff:** no human path hit, no matching removed line, no binary files, within
-  the size caps, and the worktree is clean.
+  the size caps, and the worktree is clean. Files matching a `policy.size_exclude`
+  substring (lockfiles, say) do not count toward `max_lines` or `max_files`; they still
+  count for `human_paths` and binary checks.
 
 Even when `fp approve` says auto, the change only merges without a person if
 `auto_merge` is true. Otherwise auto means "ready for review".
