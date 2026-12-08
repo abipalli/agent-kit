@@ -75,3 +75,8 @@ Environment: `MODEL_BENCH_URL`, `MODEL_BENCH_KEY` (or `~/.config/model-bench/key
 | `voice` | at most 40 words, plain text, no tool on chat questions | word count, markdown regex |
 | `json` | reframer (lenient, 800 tokens) and card (strict, `json_object`, 300 tokens) | parse, shape, expected values |
 | `quality` | arithmetic, ordering, extraction, summary fidelity, format, honesty, code | rubric checks, executed tests |
+| `graph` | edge proposals, typed edges and abstractions over a knowledge graph | precision, recall, invented ids, dismissed pairs, verbs, cluster overlap |
+
+The `graph` suite reads its cases from a fixtures JSON built from a vault, named by
+`MODEL_BENCH_GRAPH_FIXTURES`. Fixtures hold private notes: keep them out of every repo, run only
+`local-*` routes, and compare only results with the same fixtures SHA-256 (the result records it).

@@ -1,0 +1,97 @@
+suite: graph
+version: 1
+description: "Graph suggestions as Machina serves them: edge proposals (the engine's link-suggester prompt), typed edge proposals, and abstractions over clusters. Scored against held-out confirmed edges and recorded dismissals."
+reps: 3
+sampling: {temperature: 0, seed: 42}
+max_tokens: 1500
+# Cases are built from a vault and never committed: JSON {"cases": [...]} at this path.
+# The run records the file's SHA-256; compare only results with the same suite and fixtures hash.
+fixtures_env: MODEL_BENCH_GRAPH_FIXTURES
+# edges prompt = machina-ai/src/suggestion.rs, verbatim.
+templates:
+  edges: |
+    You are a knowledge-graph assistant. A new note was captured:
+
+    <new_note id="{note_id}">
+    {note_text}
+    </new_note>
+
+    These are existing nodes that may be related (cosine ANN results):
+
+    {candidates}
+
+    Return a JSON array of objects with keys 'id', 'reason', 'confidence' (0.0–1.0) for each node that is *genuinely* related to the new note. Omit nodes that are not meaningfully related. Be concise in 'reason'.
+  edges_typed: |
+    You are a knowledge-graph assistant. A new note was captured:
+
+    <new_note id="{note_id}">
+    {note_text}
+    </new_note>
+
+    These are existing nodes that may be related (cosine ANN results):
+
+    {candidates}
+
+    Allowed relations: {verbs}
+
+    Return a JSON array of objects with keys 'id', 'relation', 'reason', 'confidence' (0.0–1.0) for each node that is *genuinely* related to the new note, using one allowed relation. Omit nodes that are not meaningfully related. Be concise in 'reason'.
+  abstract: |
+    You are a knowledge-graph assistant. These notes already exist in a graph:
+
+    {nodes}
+
+    If several of them share a pattern worth a parent note, return a JSON array of objects with keys 'name' (one to five words), 'kind', 'member_ids' (ids from the list) and 'rationale'. Return [] if there is no real pattern. Do not reuse a note's own title as the name.
+# Synthetic cases for selftest only; real runs need fixtures_env.
+selftest_cases:
+  - id: edges-hit
+    task: edges
+    note: {id: n1, text: "Repotted the basil into a bigger terracotta pot; roots were circling."}
+    candidates:
+      - {id: c1, snippet: "Basil needs six hours of sun and well-drained soil."}
+      - {id: c2, snippet: "Quarterly tax estimate due on the 15th."}
+      - {id: c3, snippet: "Terracotta dries faster than glazed pots, water more often."}
+    truth: [c1, c3]
+    dismissed: []
+  - id: edges-dismissed
+    task: edges
+    note: {id: n2, text: "Slow-roasted tomatoes with garlic and thyme."}
+    candidates:
+      - {id: c4, snippet: "Roma tomatoes have less water, good for roasting."}
+      - {id: c5, snippet: "Thyme grows well on a sunny windowsill."}
+    truth: [c4]
+    dismissed: [c5]
+  - id: edges-none
+    task: edges
+    note: {id: n3, text: "Remember to renew the library card."}
+    candidates:
+      - {id: c6, snippet: "Torque specs for a bicycle crankset."}
+      - {id: c7, snippet: "Notes on the French Revolution."}
+    truth: []
+    dismissed: []
+  - id: typed-hit
+    task: edges_typed
+    note: {id: n4, text: "Chapter 3 of the book argues that habits beat goals."}
+    candidates:
+      - {id: c8, snippet: "Atomic Habits, James Clear."}
+      - {id: c9, snippet: "Grocery list."}
+    verbs: [references, supports, contradicts]
+    truth: [c8]
+    truth_verbs: {c8: references}
+    dismissed: []
+  - id: abstract-hit
+    task: abstract
+    nodes:
+      - {id: a1, kind: note, title: "Basil care", snippet: "Water when the top inch is dry."}
+      - {id: a2, kind: note, title: "Tomato staking", snippet: "Tie the vine every ten days."}
+      - {id: a3, kind: note, title: "Mint spreads", snippet: "Keep mint in its own pot."}
+      - {id: a4, kind: note, title: "Passport renewal", snippet: "Appointment in March."}
+    truth: [[a1, a2, a3]]
+    no_pattern: false
+  - id: abstract-decoy
+    task: abstract
+    nodes:
+      - {id: b1, kind: note, title: "Passport renewal", snippet: "Appointment in March."}
+      - {id: b2, kind: note, title: "Tomato staking", snippet: "Tie the vine every ten days."}
+      - {id: b3, kind: note, title: "Crankset torque", snippet: "40 Nm."}
+    truth: []
+    no_pattern: true

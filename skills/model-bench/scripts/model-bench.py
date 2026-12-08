@@ -156,6 +156,12 @@ def load_suite(name: str) -> dict:
     raw = path.read_bytes()
     suite = yaml.safe_load(raw)
     suite["_file"], suite["_sha256"] = path.name, hashlib.sha256(raw).hexdigest()
+    fixtures = os.environ.get(suite.get("fixtures_env") or "")
+    if fixtures:
+        data = Path(fixtures).read_bytes()
+        suite["cases"] = json.loads(data)["cases"]
+        suite["_fixtures_sha256"] = hashlib.sha256(data).hexdigest()
+        assert len({c["id"] for c in suite["cases"]}) == len(suite["cases"]), fixtures
     return suite
 
 
@@ -316,6 +322,77 @@ def score_json(case: dict, group: dict, text: str, finish: str | None) -> dict:
             "pass": caller_ok and shape and bool(ok)}
 
 
+# MARK: Graph scoring
+
+def parse_array(text: str):
+    s, e = text.find("["), text.rfind("]")
+    if s != -1 and e > s:
+        try:
+            v = json.loads(text[s:e + 1])
+            if isinstance(v, list):
+                return v
+        except ValueError:
+            pass
+    obj = parse_lenient(text)
+    return next((v for v in (obj or {}).values() if isinstance(v, list)), None)
+
+
+def jaccard(a, b) -> float:
+    a, b = set(a), set(b)
+    return len(a & b) / len(a | b) if a | b else 0.0
+
+
+def render_graph(suite: dict, case: dict) -> str:
+    fill = {}
+    if "note" in case:
+        fill = {"note_id": case["note"]["id"], "note_text": case["note"]["text"],
+                "candidates": json.dumps(case["candidates"], ensure_ascii=False),
+                "verbs": json.dumps(case.get("verbs"))}
+    else:
+        fill = {"nodes": json.dumps(case["nodes"], ensure_ascii=False)}
+    return suite["templates"][case["task"]].format(**fill)
+
+
+def score_graph(case: dict, text: str) -> dict:
+    items = parse_array(text)
+    out = {"json_ok": items is not None, "task": case["task"]}
+    items = [i for i in items or [] if isinstance(i, dict)]
+    if case["task"] == "abstract":
+        nodes = {n["id"] for n in case["nodes"]}
+        titles = {n["title"].strip().lower() for n in case["nodes"]}
+        sets = [i["member_ids"] if isinstance(i.get("member_ids"), list) else [] for i in items]
+        invented = sum(m not in nodes for s in sets for m in s)
+        hit = any(jaccard(s, t) >= 0.6 for s in sets for t in case["truth"])
+        names = [str(i.get("name") or "").strip() for i in items]
+        decoy = bool(case.get("no_pattern"))
+        out.update(empty=decoy, proposals=len(items), invented=invented,
+                   abs_hit=None if decoy else hit, decoy_hit=len(items) > 0 if decoy else None,
+                   name_ok=all(0 < len(n.split()) <= 5 and n.lower() not in titles for n in names) if items else None)
+        out["pass"] = out["json_ok"] and invented == 0 and (not items if decoy else hit and bool(out["name_ok"]))
+        return out
+    cands = {c["id"] for c in case["candidates"]}
+    ids = list(dict.fromkeys(str(i.get("id")) for i in items))
+    valid = [i for i in ids if i in cands]
+    truth, dismissed = set(case["truth"]), set(case.get("dismissed") or [])
+    tp, fp, fn = len(set(valid) & truth), len(set(valid) - truth), len(truth - set(valid))
+    num = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool)
+    conf = {str(i.get("id")): i.get("confidence") for i in items}
+    out.update(empty=not truth, proposals=len(ids), valid=len(valid), tp=tp, fp=fp, fn=fn,
+               invented=len(ids) - len(valid), dismissed_hit=len(set(ids) & dismissed),
+               conf_tp=[conf[i] for i in valid if i in truth and num(conf[i])],
+               conf_fp=[conf[i] for i in valid if i not in truth and num(conf[i])])
+    out["f1"] = 2 * tp / (2 * tp + fp + fn) if tp + fp + fn else 1.0
+    ok = out["json_ok"] and not out["invented"] and not out["dismissed_hit"]
+    ok &= out["f1"] >= 0.5 if truth else not ids
+    if case["task"] == "edges_typed":
+        rel = {str(i.get("id")): i.get("relation") for i in items}
+        out["verb_ok"] = sum(rel.get(i) in case["verbs"] for i in valid)
+        out["verb_hit"] = sum(rel.get(i) == case["truth_verbs"].get(i) for i in valid if i in truth)
+        ok &= out["verb_ok"] == len(valid)
+    out["pass"] = bool(ok)
+    return out
+
+
 # MARK: Runner
 
 def now_iso() -> str:
@@ -389,6 +466,10 @@ def run_case(model: str, suite: dict, case: dict, rep: int, run_id: str) -> dict
         extra = {"response_format": group["response_format"]} if "response_format" in group else None
         r = request(model, suite, msgs, group["max_tokens"], run_id, extra)
         out = score_json(case, group, r["message"].get("content") or "", r["finish"])
+    elif name == "graph":
+        r = request(model, suite, [{"role": "user", "content": render_graph(suite, case)}],
+                    suite["max_tokens"], run_id)
+        out = score_graph(case, r["message"].get("content") or "")
     elif name == "quality":
         r = request(model, suite, [{"role": "user", "content": case["prompt"]}],
                     case.get("max_tokens", suite["max_tokens"]), run_id)
@@ -438,6 +519,26 @@ def summarize(suite: dict, cases: list) -> dict:
     elif suite["suite"] == "json":
         for k in ("caller_ok", "strict", "lenient", "shape", "expect_ok", "truncated"):
             summary[k] = sum(bool(r.get(k)) for r in flat) / max(len(flat), 1)
+    elif suite["suite"] == "graph":
+        e = [r for r in flat if r["task"] != "abstract"]
+        a = [r for r in flat if r["task"] == "abstract"]
+        tp, fp, fn = (sum(r[k] for r in e) for k in ("tp", "fp", "fn"))
+        summary["precision"] = tp / (tp + fp) if tp + fp else None
+        summary["recall"] = tp / (tp + fn) if tp + fn else None
+        summary["f1"] = spread([r["f1"] for r in e])
+        summary["invented"] = sum(r["invented"] for r in flat)
+        summary["dismissed_hit"] = sum(r["dismissed_hit"] for r in e)
+        typed = [r for r in e if "verb_ok" in r]
+        summary["verb_ok"] = sum(r["verb_ok"] for r in typed) / max(sum(r["valid"] for r in typed), 1) if typed else None
+        summary["verb_acc"] = sum(r["verb_hit"] for r in typed) / max(sum(r["tp"] for r in typed), 1) if typed else None
+        ct, cf = ([c for r in e for c in r[k]] for k in ("conf_tp", "conf_fp"))
+        summary["calibration_gap"] = statistics.mean(ct) - statistics.mean(cf) if ct and cf else None
+        empty = [r for r in e if r["empty"]]
+        summary["empty_ok"] = sum(r["proposals"] == 0 for r in empty) / len(empty) if empty else None
+        mean = lambda xs: sum(xs) / len(xs) if xs else None
+        summary["abs_recall"] = mean([r["abs_hit"] for r in a if r["abs_hit"] is not None])
+        summary["abs_decoy"] = mean([r["decoy_hit"] for r in a if r["decoy_hit"] is not None])
+        summary["abs_name_ok"] = mean([r["name_ok"] for r in a if r["name_ok"] is not None])
     elif suite["suite"] == "quality":
         summary["rubric"] = spread([statistics.mean(r["score"] for r in
                                     (c["reps"][i] for c in cases if "error" not in c["reps"][i]))
@@ -456,6 +557,8 @@ def cmd_run(args) -> None:
     for name in args.suite.split(","):
         suite = load_suite(name)
         reps = args.reps or suite["reps"]
+        if "cases" not in suite:
+            sys.exit(f"suite {suite['suite']} has no cases: set {suite.get('fixtures_env')} to a fixtures JSON")
         cases = suite["cases"]
         if args.phase == "cold":
             if suite["suite"] != "systems":
@@ -482,7 +585,8 @@ def cmd_run(args) -> None:
             "schema": "model-bench/v1", "run_id": run_id, "model": args.model, "phase": args.phase,
             "tag": args.tag, "started": before.get("at") or now_iso(), "finished": now_iso(),
             "build": build, "suite": {"name": suite["suite"], "version": suite["version"],
-                                      "file": suite["_file"], "sha256": suite["_sha256"]},
+                                      "file": suite["_file"], "sha256": suite["_sha256"],
+                                      "fixtures_sha256": suite.get("_fixtures_sha256")},
             "sampling": suite["sampling"], "reps": reps, "host_before": before,
             "host_after": snapshot(), "served_by_mismatch": mismatch, "summary": summary,
             "cases": results,
@@ -546,12 +650,28 @@ def cmd_report(args) -> None:
                      f"| {t.get('invented_calls', '–')} | {pct(t.get('no_tool_correct'))} | {pr(v)} "
                      f"| {pct(v.get('max_words'))} | {pct(v.get('no_markdown'))} | {pct(j.get('caller_ok'))} "
                      f"| {pct(j.get('strict'))} | {pct(j.get('expect_ok'))} | {fmt(q.get('rubric'), 2)} |")
+    graph = [(label, (rs.get("graph:warm") or {})) for label, rs in runs.items() if rs.get("graph:warm")]
+    if graph:
+        lines += ["", "## Graph", "",
+                  "| model | precision | recall | F1 | invented | dismissed hit | empty ok | verb ok | verb acc | calibration gap | abstraction recall | decoy hit | name ok | pass |",
+                  "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
+        for label, r in graph:
+            g = r.get("summary") or {}
+            pr = g.get("pass_rate")
+            lines.append(f"| {label} | {pct(g.get('precision'))} | {pct(g.get('recall'))} | {fmt(g.get('f1'), 2)} "
+                         f"| {g.get('invented', '–')} | {g.get('dismissed_hit', '–')} | {pct(g.get('empty_ok'))} "
+                         f"| {pct(g.get('verb_ok'))} | {pct(g.get('verb_acc'))} "
+                         f"| {'–' if g.get('calibration_gap') is None else format(g['calibration_gap'], '.2f')} "
+                         f"| {pct(g.get('abs_recall'))} | {pct(g.get('abs_decoy'))} | {pct(g.get('abs_name_ok'))} "
+                         f"| {pct(pr['median']) if pr else '–'} |")
+    fx = {r["suite"].get("fixtures_sha256") for _, r in graph}
+    mixed = [f"- graph results use {len(fx)} different fixtures files: not comparable"] if len(fx) > 1 else []
     warn = [f"- {label}: {k} served by {r['served_by_mismatch']}" for label, rs in runs.items()
             for k, r in rs.items() if k != "build" and r.get("served_by_mismatch")]
     host = [f"- {label} {k}: {', '.join(r['host_before'].get('warnings', []))}" for label, rs in runs.items()
             for k, r in rs.items() if k != "build" and r["host_before"].get("warnings")]
-    if warn or host:
-        lines += ["", "## Warnings", "", *warn, *host]
+    if warn or host or mixed:
+        lines += ["", "## Warnings", "", *warn, *host, *mixed]
     text = "\n".join(lines) + "\n"
     if args.out:
         Path(args.out).write_text(text)
@@ -585,7 +705,33 @@ def cmd_selftest(_) -> None:
     for path in sorted(SUITES.glob("*.yaml")):
         suite = yaml.safe_load(path.read_text())
         assert path.stem == f"{suite['suite']}.v{suite['version']}", path
-        assert len({c["id"] for c in suite["cases"]}) == len(suite["cases"]), path
+        cases = suite.get("cases") or suite["selftest_cases"]
+        assert len({c["id"] for c in cases}) == len(cases), path
+    graph = yaml.safe_load((SUITES / "graph.v1.yaml").read_text())
+    for case in graph["selftest_cases"]:
+        render_graph(graph, case)
+        if case["task"] == "abstract":
+            good = [{"name": "Garden care", "kind": "concept", "member_ids": t, "rationale": "x"} for t in case["truth"]]
+            if case["no_pattern"]:
+                bad = [{"name": "Misc", "member_ids": [n["id"] for n in case["nodes"]]}]
+            else:
+                bad = [{"name": case["nodes"][0]["title"], "member_ids": case["truth"][0]}]
+        else:
+            rel = case.get("truth_verbs") or {}
+            good = [{"id": i, "relation": rel.get(i), "reason": "x", "confidence": 0.9} for i in case["truth"]]
+            bad = [{"id": "ghost", "reason": "x", "confidence": 0.9}]
+        assert score_graph(case, json.dumps(good))["pass"], case["id"]
+        assert score_graph(case, "Sure! " + json.dumps(good) + " Done.")["pass"], case["id"]
+        assert not score_graph(case, json.dumps(bad))["pass"], case["id"]
+        assert not score_graph(case, "no json here")["pass"], case["id"]
+    dis = next(c for c in graph["selftest_cases"] if c["id"] == "edges-dismissed")
+    s = score_graph(dis, json.dumps([{"id": "c4", "reason": "x", "confidence": 0.8},
+                                     {"id": "c5", "reason": "x", "confidence": 0.7}]))
+    assert s["dismissed_hit"] == 1 and not s["pass"] and s["conf_tp"] == [0.8] and s["conf_fp"] == [0.7], s
+    typed = next(c for c in graph["selftest_cases"] if c["id"] == "typed-hit")
+    s = score_graph(typed, json.dumps([{"id": "c8", "relation": "invents", "reason": "x", "confidence": 1}]))
+    assert s["verb_ok"] == 0 and not s["pass"], s
+    assert parse_array('{"proposals": [{"id": "c1"}]}') == [{"id": "c1"}] and parse_array("[]") == []
     print("selftest ok")
 
 
