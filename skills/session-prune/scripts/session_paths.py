@@ -157,6 +157,8 @@ def tier(remote, root, overlays):
 def skill_sources():
     rows, overlays, cache = [], overlay_roots(), {}
     base = Path(HOME, ".agents/skills")
+    if not base.is_dir():
+        sys.exit(f"no skills directory at {base} (missing or a dangling link)")
     for d in sorted(base.iterdir()):
         if not (d / "SKILL.md").exists():
             continue
