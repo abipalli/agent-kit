@@ -111,7 +111,7 @@ sends or commits goes to a person.
 
 | Skill | Tier | Use it to |
 | :--- | :--- | :--- |
-| [`plan-dispatch`](skills/plan-dispatch/SKILL.md) | inherits | split the day into a plan workspace and a dispatch workspace, with status rolled back into the plan and a live dashboard |
+| [`plan-home`](skills/plan-home/SKILL.md) | inherits | one plan workspace renamed daily, with a nested workspace and child session per plan item, status rolled back into the plan, and a live dashboard |
 
 ### Memory and session close-out
 

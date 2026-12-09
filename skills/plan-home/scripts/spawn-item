@@ -1,0 +1,161 @@
+#!/usr/bin/env python3
+"""Create one Orca workspace for a plan item, nested under the plan home; a rerun creates nothing.
+
+usage: spawn-item --name "<display name>" --item "<date> #<n> <item text>" [--reference KEY] [--pr N]
+env: PLAN_HOME, ITEMS_REPO, ITEM_AGENT_ARGS (default: agent-tier conductor, fail closed)
+stdout: "exists <worktree id>" or "created <worktree id>"
+"""
+import argparse
+import json
+import os
+import re
+import shlex
+import subprocess
+import sys
+
+
+def slug(name):
+    return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:48].strip("-")
+
+
+def repo_id(repos, path):
+    for r in repos:
+        if os.path.realpath(r["path"]) == os.path.realpath(path):
+            return r["id"]
+    raise SystemExit(f"error: {path} is not an Orca repo")
+
+
+def find_item(worktrees, plan_wt_id, name):
+    for w in worktrees:
+        if w.get("parentWorktreeId") == plan_wt_id and w.get("displayName") == name:
+            return w["id"]
+
+
+def plan_worktree(worktrees, plan_repo, plan_path):
+    for w in worktrees:
+        if w["repoId"] == plan_repo and os.path.realpath(w["path"]) == os.path.realpath(plan_path):
+            return w["id"]
+    raise SystemExit(f"error: no worktree for {plan_path}")
+
+
+def create_args(items_repo, plan_wt, name, item, reference, model_args):
+    a = ["worktree", "create", "--repo", f"id:{items_repo}", "--name", slug(name),
+         "--parent-worktree", f"id:{plan_wt}"]
+    if reference:
+        a += ["--reference", reference]
+    prompt = f"Plan item {item}. Follow AGENTS.md: research, then ask the user only what is left."
+    return a + ["--agent", "claude", *model_args, "--prompt", prompt, "--json"]
+
+
+def new_id(out):
+    # the create result nests the worktree; its id is the only "<repo>::<path>" string
+    m = re.search(r'"id":\s*"([\w-]+::[^"]+)"', out)
+    if not m:
+        raise SystemExit(f"error: no worktree id in orca output: {out[:200]}")
+    return m.group(1)
+
+
+def orca_json(run, *args):
+    return json.loads(run(["orca", *args, "--json"]))["result"]
+
+
+def spawn(run, name, item, reference=None, pr=None, env=os.environ):
+    home = os.path.expanduser
+    plan_path = env.get("PLAN_HOME", home("~/.agents/orchestrator"))
+    items_path = env.get("ITEMS_REPO", home("~/.agents/items"))
+    plan_repo = repo_id(orca_json(run, "repo", "list")["repos"], plan_path)
+    items_repo = repo_id(orca_json(run, "repo", "list")["repos"], items_path)
+    wts = orca_json(run, "worktree", "list")["worktrees"]
+    plan_wt = plan_worktree(wts, plan_repo, plan_path)
+    if (found := find_item(wts, plan_wt, name)):
+        return f"exists {found}"
+    args = env.get("ITEM_AGENT_ARGS") or run(["agent-tier", "conductor", "--for", "orca", "--agent", "claude"])
+    model_args = shlex.split(args)
+    if model_args[:2] == ["--agent", "claude"]:
+        model_args = model_args[2:]
+    wt = new_id(run(["orca", *create_args(items_repo, plan_wt, name, item, reference, model_args)]))
+    setter = ["orca", "worktree", "set", "--worktree", f"id:{wt}", "--display-name", name]
+    run(setter + (["--pr", str(pr)] if pr else []))
+    return f"created {wt}"
+
+
+def sh(cmd):
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    if r.returncode:
+        sys.exit(f"error: {' '.join(cmd[:3])} failed: {r.stderr.strip() or r.stdout.strip()}")
+    return r.stdout
+
+
+def check():
+    assert slug("ABC-850 sandbox vsock") == "abc-850-sandbox-vsock"
+    assert slug("  #4606 review! ") == "4606-review"
+    assert slug("2026-12-09 › Plan  item") == "2026-12-09-plan-item"
+    P, I = "/p/plan", "/p/items"
+    repos = {"repos": [{"id": "R1", "path": P}, {"id": "R2", "path": I}]}
+    plan = {"id": "R1::/p/plan", "repoId": "R1", "path": P, "parentWorktreeId": None, "displayName": "plan"}
+    kid = {"id": "R2::/w/x", "repoId": "R2", "path": "/w/x", "parentWorktreeId": plan["id"], "displayName": "ABC-1 x"}
+    other = {"id": "R2::/w/y", "repoId": "R2", "path": "/w/y", "parentWorktreeId": None, "displayName": "ABC-2 y"}
+    calls = []
+
+    def stub(listing):
+        def run(cmd):
+            calls.append(cmd)
+            if cmd[:3] == ["orca", "repo", "list"]:
+                return json.dumps({"result": repos})
+            if cmd[:3] == ["orca", "worktree", "list"]:
+                return json.dumps({"result": {"worktrees": listing}})
+            if cmd[:3] == ["orca", "worktree", "create"]:
+                return json.dumps({"result": {"worktree": {"id": "R2::/w/new"}}})
+            if cmd[:2] == ["agent-tier", "conductor"]:
+                return "--agent claude --model m --effort medium\n"
+            return ""
+        return run
+
+    env = {"PLAN_HOME": P, "ITEMS_REPO": I}
+    mutating = lambda: [c for c in calls if c[:3] in (["orca", "worktree", "create"], ["orca", "worktree", "set"])]
+    # dedup: same name under the plan home exists; same name elsewhere does not count
+    assert spawn(stub([plan, kid, other]), "ABC-1 x", "i", env=env) == "exists R2::/w/x" and not mutating()
+    out = spawn(stub([plan, kid, other]), "ABC-2 y", "2026-12-09 #1 y", "ABC-2", 7, env)
+    assert out == "created R2::/w/new", out
+    create, setc = mutating()
+    assert create[create.index("--repo") + 1] == "id:R2" and create[create.index("--name") + 1] == "abc-2-y"
+    assert create[create.index("--parent-worktree") + 1] == "id:R1::/p/plan"
+    assert create[create.index("--reference") + 1] == "ABC-2"
+    assert create[create.index("--model") + 1] == "m" and create.count("--agent") == 1
+    assert create[create.index("--prompt") + 1].startswith("Plan item 2026-12-09 #1 y. ")
+    assert setc[-4:] == ["--display-name", "ABC-2 y", "--pr", "7"]
+    # agent-tier failure fails closed: sh() exits, so no create happens
+    def failing(cmd):
+        if cmd[0] == "agent-tier":
+            raise SystemExit("agent-tier failed")
+        return stub([plan])(cmd)
+    calls.clear()
+    try:
+        spawn(failing, "z", "i", env=env)
+    except SystemExit:
+        assert not mutating()
+    else:
+        raise AssertionError("agent-tier failure did not stop")
+    try:
+        spawn(stub([]), "z", "i", env=env)
+    except SystemExit:
+        pass
+    else:
+        raise AssertionError("missing plan worktree did not stop")
+    print("spawn-item --check ok")
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--check", action="store_true")
+    ap.add_argument("--name")
+    ap.add_argument("--item")
+    ap.add_argument("--reference")
+    ap.add_argument("--pr", type=int)
+    a = ap.parse_args()
+    if a.check:
+        check()
+    elif a.name and a.item:
+        print(spawn(sh, a.name, a.item, a.reference, a.pr))
+    else:
+        ap.error("--name and --item are required")
