@@ -26,8 +26,11 @@ def repo_id(repos, path):
 
 
 def find_item(worktrees, plan_wt_id, name):
+    """Match by display name, or by slug path for a child whose display name was never set."""
     for w in worktrees:
-        if w.get("parentWorktreeId") == plan_wt_id and w.get("displayName") == name:
+        if w.get("parentWorktreeId") == plan_wt_id and (
+            w.get("displayName") == name or os.path.basename(w["path"]) == slug(name)
+        ):
             return w["id"]
 
 
@@ -48,34 +51,40 @@ def create_args(items_repo, plan_wt, name, item, reference, model_args):
 
 
 def new_id(out):
-    # the create result nests the worktree; its id is the only "<repo>::<path>" string
-    m = re.search(r'"id":\s*"([\w-]+::[^"]+)"', out)
-    if not m:
+    try:
+        return json.loads(out)["result"]["worktree"]["id"]
+    except (KeyError, TypeError, ValueError):
         raise SystemExit(f"error: no worktree id in orca output: {out[:200]}")
-    return m.group(1)
 
 
 def orca_json(run, *args):
     return json.loads(run(["orca", *args, "--json"]))["result"]
 
 
+def setter(run, wt, name, pr):
+    cmd = ["orca", "worktree", "set", "--worktree", f"id:{wt}", "--display-name", name]
+    run(cmd + (["--pr", str(pr)] if pr else []))
+
+
 def spawn(run, name, item, reference=None, pr=None, env=os.environ):
     home = os.path.expanduser
     plan_path = env.get("PLAN_HOME", home("~/.agents/orchestrator"))
     items_path = env.get("ITEMS_REPO", home("~/.agents/items"))
-    plan_repo = repo_id(orca_json(run, "repo", "list")["repos"], plan_path)
-    items_repo = repo_id(orca_json(run, "repo", "list")["repos"], items_path)
+    repos = orca_json(run, "repo", "list")["repos"]
+    plan_repo, items_repo = repo_id(repos, plan_path), repo_id(repos, items_path)
     wts = orca_json(run, "worktree", "list")["worktrees"]
     plan_wt = plan_worktree(wts, plan_repo, plan_path)
     if (found := find_item(wts, plan_wt, name)):
+        setter(run, found, name, pr)
         return f"exists {found}"
     args = env.get("ITEM_AGENT_ARGS") or run(["agent-tier", "conductor", "--for", "orca", "--agent", "claude"])
     model_args = shlex.split(args)
+    if "--model" not in model_args:
+        raise SystemExit("error: no model flags")
     if model_args[:2] == ["--agent", "claude"]:
         model_args = model_args[2:]
     wt = new_id(run(["orca", *create_args(items_repo, plan_wt, name, item, reference, model_args)]))
-    setter = ["orca", "worktree", "set", "--worktree", f"id:{wt}", "--display-name", name]
-    run(setter + (["--pr", str(pr)] if pr else []))
+    setter(run, wt, name, pr)
     return f"created {wt}"
 
 
@@ -114,7 +123,8 @@ def check():
     env = {"PLAN_HOME": P, "ITEMS_REPO": I}
     mutating = lambda: [c for c in calls if c[:3] in (["orca", "worktree", "create"], ["orca", "worktree", "set"])]
     # dedup: same name under the plan home exists; same name elsewhere does not count
-    assert spawn(stub([plan, kid, other]), "ABC-1 x", "i", env=env) == "exists R2::/w/x" and not mutating()
+    assert spawn(stub([plan, kid, other]), "ABC-1 x", "i", env=env) == "exists R2::/w/x" and all(c[2] != "create" for c in mutating())
+    calls.clear()
     out = spawn(stub([plan, kid, other]), "ABC-2 y", "2026-12-09 #1 y", "ABC-2", 7, env)
     assert out == "created R2::/w/new", out
     create, setc = mutating()
@@ -124,6 +134,20 @@ def check():
     assert create[create.index("--model") + 1] == "m" and create.count("--agent") == 1
     assert create[create.index("--prompt") + 1].startswith("Plan item 2026-12-09 #1 y. ")
     assert setc[-4:] == ["--display-name", "ABC-2 y", "--pr", "7"]
+    # a child with the slug path but no display name is adopted and named
+    bare = {**kid, "id": "R2::/w/abc-3-z", "path": "/w/abc-3-z", "displayName": ""}
+    calls.clear()
+    assert spawn(stub([plan, bare]), "ABC-3 z", "i", pr=9, env=env) == "exists R2::/w/abc-3-z"
+    assert [c for c in calls if c[:3] == ["orca", "worktree", "create"]] == []
+    assert mutating()[0][-4:] == ["--display-name", "ABC-3 z", "--pr", "9"]
+    # model flags missing fails closed
+    calls.clear()
+    try:
+        spawn(stub([plan]), "z", "i", env={**env, "ITEM_AGENT_ARGS": "--agent claude"})
+    except SystemExit as e:
+        assert "no model flags" in str(e) and not mutating()
+    else:
+        raise AssertionError("missing --model did not stop")
     # agent-tier failure fails closed: sh() exits, so no create happens
     def failing(cmd):
         if cmd[0] == "agent-tier":
