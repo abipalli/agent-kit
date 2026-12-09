@@ -26,12 +26,23 @@ def repo_id(repos, path):
 
 
 def find_item(worktrees, plan_wt_id, name):
-    """Match by display name, or by slug path for a child whose display name was never set."""
-    for w in worktrees:
-        if w.get("parentWorktreeId") == plan_wt_id and (
-            w.get("displayName") == name or os.path.basename(w["path"]) == slug(name)
-        ):
-            return w["id"]
+    """Return (worktree id, recovered, slug): exact display name wins; else a child at the slug path whose
+    name is unset or Orca's default is recovered; a differently named child pushes the slug to -2, -3."""
+    kids = [w for w in worktrees if w.get("parentWorktreeId") == plan_wt_id]
+    for w in kids:
+        if w.get("displayName") == name:
+            return w["id"], False, os.path.basename(w["path"])
+    base = slug(name)
+    for n in range(1, 100):
+        s = base if n == 1 else f"{base}-{n}"
+        at = [w for w in kids if os.path.basename(w["path"]) == s]
+        if not at:
+            return None, False, s
+        w = at[0]
+        branch = (w.get("branch") or "").removeprefix("refs/heads/")
+        if w.get("displayName") in ("", None, s, branch):
+            return w["id"], True, s
+    raise SystemExit("error: no free slug")
 
 
 def plan_worktree(worktrees, plan_repo, plan_path):
@@ -41,19 +52,23 @@ def plan_worktree(worktrees, plan_repo, plan_path):
     raise SystemExit(f"error: no worktree for {plan_path}")
 
 
-def create_args(items_repo, plan_wt, name, item, reference, model_args):
-    a = ["worktree", "create", "--repo", f"id:{items_repo}", "--name", slug(name),
+def prompt_for(item):
+    return f"Plan item {item}. Follow AGENTS.md: research, then ask the user only what is left."
+
+
+def create_args(items_repo, plan_wt, slug_, item, reference, model_args):
+    a = ["worktree", "create", "--repo", f"id:{items_repo}", "--name", slug_,
          "--parent-worktree", f"id:{plan_wt}"]
     if reference:
         a += ["--reference", reference]
-    prompt = f"Plan item {item}. Follow AGENTS.md: research, then ask the user only what is left."
-    return a + ["--agent", "claude", *model_args, "--prompt", prompt, "--json"]
+    return a + ["--agent", "claude", *model_args, "--prompt", prompt_for(item), "--json"]
 
 
 def new_id(out):
     try:
-        return json.loads(out)["result"]["worktree"]["id"]
-    except (KeyError, TypeError, ValueError):
+        r = json.loads(out)["result"]
+        return r.get("worktree", {}).get("id") or r["launch"]["worktreeId"]
+    except (KeyError, TypeError, ValueError, AttributeError):
         raise SystemExit(f"error: no worktree id in orca output: {out[:200]}")
 
 
@@ -74,16 +89,29 @@ def spawn(run, name, item, reference=None, pr=None, env=os.environ):
     plan_repo, items_repo = repo_id(repos, plan_path), repo_id(repos, items_path)
     wts = orca_json(run, "worktree", "list")["worktrees"]
     plan_wt = plan_worktree(wts, plan_repo, plan_path)
-    if (found := find_item(wts, plan_wt, name)):
+    found, recovered, slug_ = find_item(wts, plan_wt, name)
+    if found and not recovered:
         setter(run, found, name, pr)
         return f"exists {found}"
+    if found:
+        agents = orca_json(run, "agent", "list")["agents"]
+        if any(a["worktreeId"].startswith(found) for a in agents):
+            setter(run, found, name, pr)
+            return f"exists {found}"
     args = env.get("ITEM_AGENT_ARGS") or run(["agent-tier", "conductor", "--for", "orca", "--agent", "claude"])
     model_args = shlex.split(args)
     if "--model" not in model_args:
         raise SystemExit("error: no model flags")
     if model_args[:2] == ["--agent", "claude"]:
         model_args = model_args[2:]
-    wt = new_id(run(["orca", *create_args(items_repo, plan_wt, name, item, reference, model_args)]))
+    if found:
+        out = run(["orca", "agent", "launch", "--worktree", f"id:{found}", "--agent", "claude", *model_args,
+                   "--prompt", prompt_for(item), "--json"])
+        if "result" not in json.loads(out):
+            raise SystemExit(f"error: agent launch outcome unknown: {out[:200]}")
+        wt = found
+    else:
+        wt = new_id(run(["orca", *create_args(items_repo, plan_wt, slug_, item, reference, model_args)]))
     setter(run, wt, name, pr)
     return f"created {wt}"
 
@@ -105,6 +133,7 @@ def check():
     kid = {"id": "R2::/w/x", "repoId": "R2", "path": "/w/x", "parentWorktreeId": plan["id"], "displayName": "ABC-1 x"}
     other = {"id": "R2::/w/y", "repoId": "R2", "path": "/w/y", "parentWorktreeId": None, "displayName": "ABC-2 y"}
     calls = []
+    agents = []
 
     def stub(listing):
         def run(cmd):
@@ -115,13 +144,17 @@ def check():
                 return json.dumps({"result": {"worktrees": listing}})
             if cmd[:3] == ["orca", "worktree", "create"]:
                 return json.dumps({"result": {"worktree": {"id": "R2::/w/new"}}})
+            if cmd[:3] == ["orca", "agent", "list"]:
+                return json.dumps({"result": {"agents": agents}})
+            if cmd[:3] == ["orca", "agent", "launch"]:
+                return json.dumps({"result": {"outcome": {"kind": "terminal"}}})
             if cmd[:2] == ["agent-tier", "conductor"]:
                 return "--agent claude --model m --effort medium\n"
             return ""
         return run
 
     env = {"PLAN_HOME": P, "ITEMS_REPO": I}
-    mutating = lambda: [c for c in calls if c[:3] in (["orca", "worktree", "create"], ["orca", "worktree", "set"])]
+    mutating = lambda: [c for c in calls if c[:3] in (["orca", "worktree", "create"], ["orca", "worktree", "set"], ["orca", "agent", "launch"])]
     # dedup: same name under the plan home exists; same name elsewhere does not count
     assert spawn(stub([plan, kid, other]), "ABC-1 x", "i", env=env) == "exists R2::/w/x" and all(c[2] != "create" for c in mutating())
     calls.clear()
@@ -134,12 +167,47 @@ def check():
     assert create[create.index("--model") + 1] == "m" and create.count("--agent") == 1
     assert create[create.index("--prompt") + 1].startswith("Plan item 2026-12-09 #1 y. ")
     assert setc[-4:] == ["--display-name", "ABC-2 y", "--pr", "7"]
-    # a child with the slug path but no display name is adopted and named
+    # a child at the slug path with no display name and a live agent is named, not relaunched
     bare = {**kid, "id": "R2::/w/abc-3-z", "path": "/w/abc-3-z", "displayName": ""}
+    agents[:] = [{"worktreeId": "R2::/w/abc-3-z::workspace:1"}]
     calls.clear()
     assert spawn(stub([plan, bare]), "ABC-3 z", "i", pr=9, env=env) == "exists R2::/w/abc-3-z"
-    assert [c for c in calls if c[:3] == ["orca", "worktree", "create"]] == []
+    assert [c[:3] for c in mutating()] == [["orca", "worktree", "set"]]
     assert mutating()[0][-4:] == ["--display-name", "ABC-3 z", "--pr", "9"]
+    # same child with no agent: one is launched into it, then it is named
+    agents.clear()
+    calls.clear()
+    assert spawn(stub([plan, bare]), "ABC-3 z", "i", env=env) == "created R2::/w/abc-3-z"
+    launch, named = mutating()
+    assert launch[:3] == ["orca", "agent", "launch"] and launch[launch.index("--worktree") + 1] == "id:R2::/w/abc-3-z"
+    assert launch[launch.index("--model") + 1] == "m" and launch.count("--agent") == 1 and named[2] == "set"
+    # an unparseable launch result is an unknown outcome
+    def bad(cmd):
+        return "not json" if cmd[:3] == ["orca", "agent", "launch"] else stub([plan, bare])(cmd)
+    try:
+        spawn(bad, "ABC-3 z", "i", env=env)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("bad launch output accepted")
+    # a differently named child at the slug path is neither adopted nor renamed; the new item gets a -2 slug
+    named_kid = {**kid, "id": "R2::/w/abc-4-q", "path": "/w/abc-4-q", "displayName": "ABC-4 other"}
+    calls.clear()
+    assert spawn(stub([plan, named_kid]), "ABC-4 q", "i", env=env) == "created R2::/w/new"
+    create, setc = mutating()
+    assert create[create.index("--name") + 1] == "abc-4-q-2" and setc[setc.index("--worktree") + 1] == "id:R2::/w/new"
+    assert all("R2::/w/abc-4-q" not in c for c in mutating())
+    # Orca's default names (slug or branch) count as unset
+    dflt = {**named_kid, "displayName": "abc-4-q"}
+    assert find_item([plan, dflt], plan["id"], "ABC-4 q") == ("R2::/w/abc-4-q", True, "abc-4-q")
+    # the create result may carry the id under launch.worktreeId
+    assert new_id(json.dumps({"result": {"launch": {"worktreeId": "R2::/w/l"}}})) == "R2::/w/l"
+    try:
+        new_id(json.dumps({"result": {}}))
+    except SystemExit:
+        pass
+    else:
+        raise AssertionError("missing id accepted")
     # model flags missing fails closed
     calls.clear()
     try:
