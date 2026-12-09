@@ -95,7 +95,7 @@ def spawn(run, name, item, reference=None, pr=None, env=os.environ):
         return f"exists {found}"
     if found:
         agents = orca_json(run, "agent", "list")["agents"]
-        if any(a["worktreeId"].startswith(found) for a in agents):
+        if any(a["worktreeId"] == found or a["worktreeId"].startswith(found + "::") for a in agents):
             setter(run, found, name, pr)
             return f"exists {found}"
     args = env.get("ITEM_AGENT_ARGS") or run(["agent-tier", "conductor", "--for", "orca", "--agent", "claude"])
@@ -181,6 +181,13 @@ def check():
     launch, named = mutating()
     assert launch[:3] == ["orca", "agent", "launch"] and launch[launch.index("--worktree") + 1] == "id:R2::/w/abc-3-z"
     assert launch[launch.index("--model") + 1] == "m" and launch.count("--agent") == 1 and named[2] == "set"
+    # an agent in a sibling whose id merely extends this one's does not count
+    alpha = {**bare, "id": "R2::/items/alpha", "path": "/items/alpha"}
+    alpha2 = {**bare, "id": "R2::/items/alpha-2", "path": "/items/alpha-2", "displayName": "ABC-5 b"}
+    agents[:] = [{"worktreeId": "R2::/items/alpha-2::workspace:1"}]
+    calls.clear()
+    assert spawn(stub([plan, alpha, alpha2]), "alpha", "i", env=env) == "created R2::/items/alpha"
+    assert [c[:3] for c in mutating()] == [["orca", "agent", "launch"], ["orca", "worktree", "set"]]
     # an unparseable launch result is an unknown outcome
     def bad(cmd):
         return "not json" if cmd[:3] == ["orca", "agent", "launch"] else stub([plan, bare])(cmd)
