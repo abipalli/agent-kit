@@ -118,12 +118,16 @@ stateDiagram-v2
   - Otherwise: pause the run with `$FP step RUN_ID scope hook.waiting
     '{"questions": [...]}'` and stop.
   - When the answers arrive, rerun scope in the same scoper session.
+  - For a plan-sized item, scope runs `grill-me` itself and the interview replaces this prompt; see
+    "Plan-sized items" in `stage-scope`.
 - **`spike`:** run stage 2b, then rerun scope with the results. The rerun cannot
   return `spike` again. A spike with side effects runs only after a human
   approves it.
 - **`defer`:** stop. Record the reason and what to align with, then pause the run.
 - **`rescoped`:** continue with the smaller brief. Approval shows the difference
   from the original ask.
+  A plan-sized item that scope broke into tickets stops after scope: register the tickets (when
+  authorized), then `fp done` the run with the ticket numbers.
 - **`proceed`:** continue.
 - **Review `changes_requested`:**
   1. Send the open findings to the same builder sessions.
