@@ -6,3 +6,6 @@ This repository includes material adapted from:
 - skills/rust-best-practices: adapted from Apollo GraphQL's Rust best practices
   handbook, https://github.com/apollographql/rust-best-practices,
   Apache License 2.0.
+- skills/grill-me: adapted from the `grilling` and `domain-modeling` skills in
+  Matt Pocock's skills repository, https://github.com/mattpocock/skills,
+  MIT License.
