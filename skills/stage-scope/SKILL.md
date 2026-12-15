@@ -2,7 +2,7 @@
 name: stage-scope
 description: "Pipeline stage 2: read-only scoping verdict (proceed, rescoped, spike, need_more_information, defer). Loaded by a pipeline conductor such as feature-pipeline."
 metadata:
-  calls: ["run-ledger"]
+  calls: ["run-ledger", "grill-me", "backlog-triage"]
 ---
 
 # stage-scope
@@ -67,6 +67,22 @@ after real work or real side effects.
   duplicate, already done, or out of scope for this repo. Name the blocker in
   `blocked_by`, or the overlapping work in `align_with`.
 
+### Plan-sized items
+
+An item that is a plan, spec or epic instead of one change (several features, open design questions,
+no single success check) is not ready for `proceed`. Handle it in two steps:
+
+1. **Interview.** When the gaps are many or depend on each other (more than three questions, or an
+   answer changes the next question), run `grill-me` in place of one batch of questions. It asks in
+   rounds, each question with a recommendation, and returns the settled decisions, the terms, the
+   out-of-scope list and what is still open. Record them as `decisions`.
+2. **Break down.** Split the settled plan into tickets with `backlog-triage` ("Cut tickets from
+   scoped work"). The verdict is `rescoped`: `deferred_remainder` lists the tickets, ordered by
+   dependency, and each carries a kind (`feel`, `think`, `do`), a priority and a milestone. Register
+   them in the tracker only when the owner asks or the org context grants standing authorization;
+   otherwise show the list and wait. Put the registered ticket numbers in `tickets`. Run these with
+   `--stop-after scope`: the tickets, not a build, are the output.
+
 ### Spike or ask?
 
 Ask a person when they can answer faster or more reliably than an experiment: an
@@ -102,6 +118,8 @@ A rerun of scope after the spike stage cannot return `spike`.
   "risk": "low|medium|high",
   "sensitive_areas": [],
   "questions": [{"question": "", "options": [], "recommendation": ""}],
+  "decisions": [{"decision": "", "reason": "", "reversible": true}],
+  "tickets": [{"id": "", "title": "", "kind": "feel|think|do", "priority": "p1|p2|p3", "milestone": "", "depends_on": []}],
   "spikes": [
     {"spike_id": "", "assumption": "", "why_it_matters": "",
      "experiment": "", "class": "read_only|local|side_effects",
