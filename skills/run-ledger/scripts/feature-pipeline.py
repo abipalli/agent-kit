@@ -163,7 +163,13 @@ def load_config(root):
         try:
             base = git(root, "rev-parse", "--abbrev-ref", "origin/HEAD").strip()
         except subprocess.CalledProcessError:
-            sys.exit(f"{root}: origin/HEAD is unset; run `git remote set-head origin -a` or add {CONFIG}")
+            found = [b for b in ("main", "master") if subprocess.run(
+                ["git", "-C", root, "rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{b}"],
+                capture_output=True).returncode == 0]
+            if len(found) != 1:
+                sys.exit(f"{root}: origin/HEAD is unset; run `git remote set-head origin -a` or add {CONFIG}")
+            base = f"origin/{found[0]}"
+            print(f"{root}: origin/HEAD is unset; assuming base {base}", file=sys.stderr)
         return {"base": base, "lanes_dir": f"../{os.path.basename(root)}-lanes",
                 "branch_prefix": "fp/", "gates": {}, "defaulted": True}
     with open(path) as f:
@@ -411,6 +417,15 @@ def selftest(repos):
         git(t, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk")
         dflt = load_config(t)
     assert d(small, [], ok, {}, dflt) == "human" and dflt["base"] == "origin/trunk", dflt
+    for ref, want in (("main", "origin/main"), (None, None)):
+        with tempfile.TemporaryDirectory() as t:
+            git(t, "init", "-q", "-b", "x"); git(t, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x")
+            if ref:
+                git(t, "update-ref", f"refs/remotes/origin/{ref}", "HEAD")
+            try:
+                assert load_config(t)["base"] == want
+            except SystemExit:
+                assert want is None
     assert repo_auto_merge(None) is False
     assert d([], [], ok, gates, cfg) == "human"
     assert d(small, [], ok, gates, cfg, dirty=True) == "human"
