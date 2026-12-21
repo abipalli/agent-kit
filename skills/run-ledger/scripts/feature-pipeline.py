@@ -166,7 +166,8 @@ def load_config(root):
         except subprocess.CalledProcessError:
             found = git(root, "branch", "-r", "--list", "--format=%(refname:lstrip=2)",
                         "origin/main", "origin/master").split()
-            if len(found) != 1:
+            if len(found) != 1 or subprocess.run(
+                    ["git", "-C", root, "show-ref", "--verify", "-q", f"refs/heads/{found[0]}"]).returncode == 0:
                 sys.exit(f"{root}: origin/HEAD is unset or dangling; run `git remote set-head origin -a` or add {CONFIG}")
             base = found[0]
             print(f"{root}: origin/HEAD is unset or dangling; assuming base {base}", file=sys.stderr)
@@ -424,7 +425,7 @@ def selftest(repos):
         git(t, "update-ref", "refs/remotes/origin/main", "HEAD")
         assert base() == "origin/main"
         git(t, "update-ref", "refs/heads/origin/main", "HEAD")
-        assert base() == "origin/main", base()
+        assert base() is None
         git(t, "update-ref", "refs/remotes/origin/master", "HEAD")
         assert base() is None
         git(t, "update-ref", "-d", "refs/remotes/origin/main")
