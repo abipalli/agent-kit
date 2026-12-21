@@ -41,10 +41,28 @@ How to dispatch depends on the runtime:
 
 - **Claude Code:** the Agent tool, with the role's instructions and model in the
   prompt.
-- **Orca:** a worker under this session, never a new top-level workspace:
-  `worker-start --worktree current` for read-only roles, `--worktree new-child`
-  for a builder or local spike, whose child worktree replaces the `git worktree
-  add` in its stage. This placement wins over the Orca guide's defaults.
+- **Orca, inside an Orca terminal (`ORCA_TERMINAL_HANDLE` set):** a worker under
+  this session, never a new top-level workspace: `worker-start --worktree current`
+  for read-only roles, `--worktree new-child` for a builder or local spike, whose
+  child worktree replaces the `git worktree add` in its stage. This placement wins
+  over the Orca guide's defaults.
+- **Orca, outside an Orca terminal (no `ORCA_TERMINAL_HANDLE`; `worker-start` fails
+  with `no_active_sender_terminal`):** launch each role on a terminal with `--json
+  --surface terminal --agent <a> --model <m> --effort <e> --prompt "<brief>"`. A
+  builder or local spike uses `orca worktree create --project <name> --name <slug>
+  --branch <branch> --base-branch <base> --no-parent`, which replaces the stage's
+  `git worktree add`; a read-only role uses `orca agent launch --worktree
+  <selector>`. A host that refuses these flags with `incompatible_runtime` needs
+  updating. Take the terminal handle from `result.outcome.handle` (`agent launch`) or
+  `result.launch.outcome.handle` (`worktree create`), the worktree path
+  from the result (else the part after `::` in `result.launch.worktreeId`), and the
+  branch from `git -C <path> branch --show-current`, since Orca may suffix a taken
+  name, all before `step.started`. Orca cannot wake a session outside its
+  terminals: `orca terminal wait --terminal <handle> --for tui-idle --timeout-ms
+  <n>`, then read the report file the brief names (for example
+  `<lanes_dir>/<run_id>-<lane>.json`; a read-only role may write that one file and
+  nothing else). A missing file means not done; use `orca terminal read --terminal
+  <handle> --screen` only to see why.
 - **Anything else:** a subagent or session with the same contract.
 
 ## Stages

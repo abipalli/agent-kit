@@ -137,9 +137,11 @@ $FP step RUN_ID scope step.completed '{"scope": {
 
 ## Repo config
 
-Optional. Without it, `feature-pipeline.py` uses defaults: base = the remote's default branch (`origin/HEAD`), `lanes_dir`
-`../<repo>-lanes`, `branch_prefix` `fp/`, no gates, and every approval goes to a
-person. `$FP config <repo-dir>` prints the effective values; stages read them there.
+Optional. Without it, `feature-pipeline.py` uses defaults: base = the remote's
+default branch (`origin/HEAD`, else the only one of `origin/main` and
+`origin/master` that exists), `lanes_dir` `../<repo>-lanes`, `branch_prefix` `fp/`,
+no gates, and every approval goes to a person. `$FP config <repo-dir>` prints the
+effective values; stages read them there.
 
 `.feature-pipeline.json` lives at the root of the repo's **main checkout**. `feature-pipeline.py`
 always reads it from there, never from the branch being approved, so a change
