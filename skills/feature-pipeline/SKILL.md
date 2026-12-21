@@ -41,10 +41,20 @@ How to dispatch depends on the runtime:
 
 - **Claude Code:** the Agent tool, with the role's instructions and model in the
   prompt.
-- **Orca:** a worker under this session, never a new top-level workspace:
-  `worker-start --worktree current` for read-only roles, `--worktree new-child`
-  for a builder or local spike, whose child worktree replaces the `git worktree
-  add` in its stage. This placement wins over the Orca guide's defaults.
+- **Orca, inside an Orca terminal (`ORCA_TERMINAL_HANDLE` set):** a worker under
+  this session, never a new top-level workspace: `worker-start --worktree current`
+  for read-only roles, `--worktree new-child` for a builder or local spike, whose
+  child worktree replaces the `git worktree add` in its stage. This placement wins
+  over the Orca guide's defaults.
+- **Orca, from outside it (no `ORCA_TERMINAL_HANDLE`; `worker-start` fails with
+  `no_active_sender_terminal`):** a builder or local spike gets
+  `orca worktree create --project <name> --name <slug> --branch <branch>
+  --base-branch <base> --no-parent --agent <a> --model <m> --effort <e>
+  --prompt "<brief>"`, which replaces the stage's `git worktree add`. A read-only
+  role gets `orca agent launch --worktree <selector> --agent <a> --model <m>
+  --effort <e> --prompt "<brief>"`. Orca cannot wake a session outside it, so
+  poll: `orca terminal list --worktree path:<path>` for the handle, then
+  `orca terminal read --terminal <handle> --screen` until the report appears.
 - **Anything else:** a subagent or session with the same contract.
 
 ## Stages
