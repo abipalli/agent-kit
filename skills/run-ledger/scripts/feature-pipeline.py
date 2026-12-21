@@ -164,12 +164,12 @@ def load_config(root):
         try:
             base = git(root, "rev-parse", "--abbrev-ref", "origin/HEAD").strip()
         except subprocess.CalledProcessError:
-            found = git(root, "branch", "-r", "--list", "--format=%(refname:short)",
+            found = git(root, "branch", "-r", "--list", "--format=%(refname:lstrip=2)",
                         "origin/main", "origin/master").split()
             if len(found) != 1:
-                sys.exit(f"{root}: origin/HEAD is unset; run `git remote set-head origin -a` or add {CONFIG}")
+                sys.exit(f"{root}: origin/HEAD is unset or dangling; run `git remote set-head origin -a` or add {CONFIG}")
             base = found[0]
-            print(f"{root}: origin/HEAD is unset; assuming base {base}", file=sys.stderr)
+            print(f"{root}: origin/HEAD is unset or dangling; assuming base {base}", file=sys.stderr)
         return {"base": base, "lanes_dir": f"../{os.path.basename(root)}-lanes",
                 "branch_prefix": "fp/", "gates": {}, "defaulted": True}
     with open(path) as f:
@@ -414,23 +414,21 @@ def selftest(repos):
     with tempfile.TemporaryDirectory() as t:
         git(t, "init", "-q", "-b", "trunk"); git(t, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x")
         git(t, "update-ref", "refs/remotes/origin/trunk", "HEAD")
-        base = lambda: load_config(t)["base"]
-        def exits():
+        def base():
             try:
                 with contextlib.redirect_stderr(io.StringIO()):
-                    load_config(t)
+                    return load_config(t)["base"]
             except SystemExit:
-                return True
-            return False
-        assert exits()
+                return None
+        assert base() is None
         git(t, "update-ref", "refs/remotes/origin/main", "HEAD")
-        with contextlib.redirect_stderr(io.StringIO()):
-            assert base() == "origin/main"
+        assert base() == "origin/main"
+        git(t, "update-ref", "refs/heads/origin/main", "HEAD")
+        assert base() == "origin/main", base()
         git(t, "update-ref", "refs/remotes/origin/master", "HEAD")
-        assert exits()
+        assert base() is None
         git(t, "update-ref", "-d", "refs/remotes/origin/main")
-        with contextlib.redirect_stderr(io.StringIO()):
-            assert base() == "origin/master"
+        assert base() == "origin/master"
         git(t, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk")
         dflt = load_config(t)
     assert d(small, [], ok, {}, dflt) == "human" and dflt["base"] == "origin/trunk", dflt
