@@ -46,15 +46,21 @@ How to dispatch depends on the runtime:
   for read-only roles, `--worktree new-child` for a builder or local spike, whose
   child worktree replaces the `git worktree add` in its stage. This placement wins
   over the Orca guide's defaults.
-- **Orca, from outside it (no `ORCA_TERMINAL_HANDLE`; `worker-start` fails with
-  `no_active_sender_terminal`):** a builder or local spike gets
-  `orca worktree create --project <name> --name <slug> --branch <branch>
-  --base-branch <base> --no-parent --agent <a> --model <m> --effort <e>
-  --prompt "<brief>"`, which replaces the stage's `git worktree add`. A read-only
-  role gets `orca agent launch --worktree <selector> --agent <a> --model <m>
-  --effort <e> --prompt "<brief>"`. Orca cannot wake a session outside it, so
-  poll: `orca terminal list --worktree path:<path>` for the handle, then
-  `orca terminal read --terminal <handle> --screen` until the report appears.
+- **Orca, outside an Orca terminal (no `ORCA_TERMINAL_HANDLE`; `worker-start` fails
+  with `no_active_sender_terminal`):** a builder or local spike gets
+  `orca worktree create --json --project <name> --name <slug> --branch <branch>
+  --base-branch <base> --no-parent --surface terminal --agent <a> --model <m>
+  --effort <e> --prompt "<brief>"`, which replaces the stage's `git worktree add`.
+  Orca may suffix a taken branch name, so take the real branch and path from the
+  result (or `git -C <path> branch --show-current`) before `step.started`. A
+  read-only role gets `orca agent launch --json --worktree <selector>
+  --surface terminal --agent <a> --model <m> --effort <e> --prompt "<brief>"`.
+  The terminal handle is `result.launch.outcome.handle` for `worktree create`
+  (older hosts: `result.agentTerminalHandle`) and `outcome.handle` for `agent
+  launch`. Orca cannot wake a session outside its terminals, so poll `orca
+  terminal read --terminal <handle> --screen` to see when the agent is idle. The
+  brief tells the role to write its report to a file the conductor names (for
+  example `<lanes_dir>/<run_id>-<lane>.json`); read the report from that file.
 - **Anything else:** a subagent or session with the same contract.
 
 ## Stages
