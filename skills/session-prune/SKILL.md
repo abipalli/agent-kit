@@ -13,21 +13,24 @@ Nothing another session owns is touched.
 
 ## 1. Find the session
 
-The session id is the last folder of the scratchpad path in the system prompt
-(`<tmp>/claude-*/<project>/<session-id>/scratchpad`). If there is none, ask; never guess from
-"newest transcript", since parallel sessions share the project folder.
+In Claude Code the id is `$CLAUDE_CODE_SESSION_ID`, which `session_paths.py` reads when given none.
+If `$CLAUDE_CODE_SESSION_ID` is unset, pass the transcript path if you were given it, or the last
+folder of the scratchpad path in the system prompt
+(`<tmp>/claude-*/<project>/<session-id>/scratchpad`); otherwise ask. Never guess from "newest
+transcript": parallel sessions share the project folder.
 
 ## 2. Inventory
 
 Run, from this skill's folder:
 
 ```sh
-python3 scripts/session_paths.py <session-id>          # every path the session wrote or read, with state
-python3 scripts/session_paths.py --skills              # where each installed skill is defined
+python3 scripts/session_paths.py [<session-id | transcript.jsonl>]  # every path the session wrote or read, with state
+python3 scripts/session_paths.py --skills                            # where each installed skill is defined
 ```
 
 The first lists each path with `W` (written) or `r` (read), its kind, zone (`scratchpad`, `tmp`, `config`,
-`other`) and git state (`clean`, `modified`, `untracked`, `ignored`, repo root). It reads the transcript, so
+`other`) and git state (`clean`, `modified`, `untracked`, `ignored`, repo root). If it prints
+`scratchpad unknown`, rerun with `--scratchpad <dir>` from the system prompt. It reads the transcript, so
 it sees Write/Edit and paths in Bash commands; it cannot see writes hidden inside scripts. Then add what
 no path list shows, from the transcript and these checks:
 
