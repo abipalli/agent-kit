@@ -6,14 +6,34 @@ usage: session_paths.py [<session-id | transcript.jsonl>] [--scratchpad <dir>] [
        session_paths.py --skills [--json]     where each installed skill is defined
        session_paths.py --selftest
 """
-import json, os, re, subprocess, sys
+import json, os, re, subprocess, sys, tempfile
 from pathlib import Path
 
 HOME = str(Path.home())
 PATH_RE = re.compile(r"""(?:~|\$HOME|/Users/[^/\s'"`]+|/home/[^/\s'"`]+|/private/tmp|/tmp|/opt|/var/folders|/etc)(?:/[^\s'"`;|&)<>,]*)?""")
-_CMD = r"(?:mkdir|cp|mv|ln|tee|touch|install|git(?:\s+-[Cc]\s+\S+|\s+--\S+)*\s+(?:clone|worktree\s+add|bundle\s+create))(?![\w./-])"
-WRITE_CMDS = re.compile(rf"(?<![\w./~-]){_CMD}|(?:^\s*|[(`{{]\s*|\b(?:sudo|exec|command|env|time|nohup|xargs|do|then|else)\s+)[\w.~$/-]*/{_CMD}")
-QUOTED = re.compile(r"'[^'\n]*'|\"(?:\\.|[^\"\\\n])*\"")
+WRITE_CMDS = re.compile(r"""
+    (?: (?<![\w./~-])                                   # a bare name
+      | (?<![^\s'"`;&|()<>]) [^\s'"`;&|()<>]*/ )       # or a whole token ending in /name
+    (?: mkdir|cp|mv|ln|tee|touch|install
+      | git (?:\s+-[Cc]\s+(?:"[^"]*"|'[^']*'|\S+) | \s+--\S+)* \s+ (?:clone|worktree\s+add|bundle\s+create) )
+    (?![\w./-])""", re.X)
+UNSPLIT = re.compile(r"""(?<![^\s;&|(])\#[^\n]* | \\. | '[^']*' | "(?:\\.|[^"\\])*" """, re.X)  # comments, escapes, quotes
+
+
+def mask(cmd):
+    """cmd with every & | ; or newline that does not separate commands blanked, same length."""
+    s = UNSPLIT.sub(lambda m: re.sub(r"[&|;\n()`]", "_", m.group(0)), cmd)
+    out, depth, tick = list(s), 0, 0
+    for i, c in enumerate(s):
+        if c == "(" and (depth or s[i - 1:i] in ("$", "<", ">")):
+            depth += 1
+        elif c == ")" and depth:
+            depth -= 1
+        elif c == "`":
+            tick ^= 1
+        elif c == "|" and (depth or tick) and "|" not in (s[i - 1:i], s[i + 1:i + 2]):
+            out[i] = "_"
+    return "".join(out)
 
 
 def find_transcript(arg):
@@ -45,8 +65,7 @@ def paths_from_bash(cmd):
     written = set()
     for m in re.finditer(r">>?\s*([~/$][^\s;&|)]*)", cmd):          # redirections
         written.add(expand(m.group(1), env))
-    masked = QUOTED.sub(lambda m: re.sub(r"[&|;]", "_", m.group(0)), cmd)
-    start = 0
+    masked, start = mask(cmd), 0
     for m in [*re.finditer(r"&&|\|\||\|&|[|&;\n]", masked), None]:
         seg, start = cmd[start:m.start() if m else len(cmd)], m.end() if m else len(cmd)
         if WRITE_CMDS.search(seg):
@@ -210,14 +229,29 @@ def selftest():
                 "cp $(ls a) /tmp/w", 'cp "a & b" /tmp/w', "cp 'a|b' /tmp/w", 'git commit -m "x | y" && cp "p&q" /tmp/w',
                 "# don't\ncp a /tmp/w && cat /tmp/r\n# it's", 'cp "a;b" /tmp/w', "../bin/cp a /tmp/w"):
         assert dict(paths_from_bash(cmd))["/tmp/w"] is True, cmd
-    for cmd in ("bin/cp a /tmp/w", "./tools/cp a /tmp/w", "/opt/x/cp a /tmp/w", "sudo ./tools/mv a /tmp/w", "(tools/ln a /tmp/w)"):
+    for cmd in ("bin/cp a /tmp/w", "./tools/cp a /tmp/w", "/opt/x/cp a /tmp/w", "sudo ./tools/mv a /tmp/w", "(tools/ln a /tmp/w)",
+                "cat ../cp /tmp/w", "${HOME}/bin/cp a /tmp/w", '"$HOME/bin/cp" a /tmp/w', "if /bin/mkdir /tmp/w; then",
+                "while /bin/cp a /tmp/w; do", "! /bin/mkdir /tmp/w", "FOO=1 /bin/cp a /tmp/w", "nice /bin/cp a /tmp/w",
+                "timeout 5 /bin/cp a /tmp/w", "sudo -u bob /bin/cp a /tmp/w", "xargs -0 /bin/cp -t /tmp/w",
+                'git -C "/my dir" worktree add /tmp/w'):
         assert dict(paths_from_bash(cmd))["/tmp/w"] is True, cmd
     assert dict(paths_from_bash('cp a "/tmp/w;x"'))["/tmp/w;x"] is True
-    for cmd in ("~/x/install.sh /tmp/w", "ls ~/x/cp-tool /tmp/w", "ls --install /tmp/w", "cat ~/cp/a /tmp/w", "cat ../cp /tmp/w"):
+    for cmd in ("~/x/install.sh /tmp/w", "ls ~/x/cp-tool /tmp/w", "ls --install /tmp/w", "cat ~/cp/a /tmp/w",
+                "cat $(ls | head -1) /tmp/w"):
         assert dict(paths_from_bash(cmd))["/tmp/w"] is False, cmd
+    for cmd in ('git commit -m "subj\n\nbody" && cp x /tmp/w && cat "/tmp/r"', 'python3 -c "a\nb" && cp x /tmp/w && cat "/tmp/r"',
+                'gh pr create --body "a\n\nb" && cp x /tmp/w && cat "/tmp/r"', "python3 -c '\na\n' && cp x /tmp/w && cat '/tmp/r'"):
+        assert [p for p, w in paths_from_bash(cmd) if w] == ["/tmp/w"], cmd
+    for cmd in ("cp $(ls a | head -1) /tmp/w", "cp `ls a | head -1` /tmp/w", 'mv "$f" $(echo x | sed s/a/b/) /tmp/w',
+                "x=$(cd /x && mkdir /tmp/w)", "x=$(ls a|/bin/tee /tmp/w)"):
+        assert [p for p, w in paths_from_bash(cmd) if w] == ["/tmp/w"], cmd
     for a in (["--scratchpad"], ["--scratchpad", "--json"]):
         r = subprocess.run([sys.executable, __file__, "x", *a], capture_output=True, text=True)
         assert "--scratchpad needs a directory" in r.stderr, a
+    with tempfile.TemporaryDirectory() as d:
+        Path(d, "t.jsonl").touch()
+        r = subprocess.run([sys.executable, __file__, "t.jsonl", "--scratchpad", "s", "--json"], capture_output=True, text=True, cwd=d)
+        assert json.loads(r.stdout)["scratchpad"] == os.path.join(os.path.realpath(d), "s"), r.stdout
     assert zone("/tmp/x/scratch/a", "/tmp/x/scratch") == "scratchpad"
     assert tier("x", "/r", {"/r"}) == "employer"
     assert tier("git@host:team/x.git", "/s", set()) == "personal"
@@ -240,7 +274,7 @@ if __name__ == "__main__":
         i = args.index("--scratchpad")
         if i + 1 == len(args) or args[i + 1].startswith("--"):
             sys.exit("--scratchpad needs a directory")
-        scratch = os.path.normpath(os.path.expanduser(args[i + 1]))
+        scratch = os.path.abspath(os.path.expanduser(args[i + 1]))
         del args[i:i + 2]
     t = find_transcript(next((a for a in args if not a.startswith("--")), None))
     sid = t.stem
