@@ -198,6 +198,18 @@ def selftest():
         Path(d, "t.jsonl").touch()
         r = subprocess.run([sys.executable, __file__, "t.jsonl", "--scratchpad", "s", "--json"], capture_output=True, text=True, cwd=d)
         assert json.loads(r.stdout)["scratchpad"] == os.path.join(os.path.realpath(d), "s"), r.stdout
+    env = {k: v for k, v in os.environ.items() if k != "CLAUDE_CODE_SESSION_ID"}
+    r = subprocess.run([sys.executable, __file__], capture_output=True, text=True, env=env)
+    assert "no session id" in r.stderr, r.stderr
+    r = subprocess.run([sys.executable, __file__, "--help"], capture_output=True, text=True, env=env)
+    assert r.returncode == 0 and "usage: session_paths.py" in r.stdout, r.stdout
+    r = subprocess.run([sys.executable, __file__, "--bogus"], capture_output=True, text=True, env=env)
+    assert r.returncode != 0 and "usage: session_paths.py" in r.stderr, r.stderr
+    with tempfile.TemporaryDirectory() as d:
+        t = os.path.join(d, "t.jsonl")
+        Path(t).touch()
+        r = subprocess.run([sys.executable, __file__, "--json"], capture_output=True, text=True, env={**env, "CLAUDE_CODE_SESSION_ID": t})
+        assert json.loads(r.stdout)["transcript"] == t, r.stdout
     assert zone("/tmp/x/scratch/a", "/tmp/x/scratch") == "scratchpad"
     assert tier("x", "/r", {"/r"}) == "employer"
     assert tier("git@host:team/x.git", "/s", set()) == "personal"
@@ -206,6 +218,10 @@ def selftest():
 
 
 if __name__ == "__main__":
+    if {"-h", "--help"} & set(sys.argv[1:]):
+        print(__doc__); sys.exit()
+    if bad := [a for a in sys.argv[1:] if a.startswith("--") and a not in ("--json", "--scratchpad", "--skills", "--selftest")]:
+        sys.exit(f"unknown flag {bad[0]}\n\n{__doc__}")
     if "--selftest" in sys.argv:
         selftest(); sys.exit()
     if "--skills" in sys.argv:

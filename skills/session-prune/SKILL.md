@@ -14,8 +14,10 @@ Nothing another session owns is touched.
 ## 1. Find the session
 
 In Claude Code the id is `$CLAUDE_CODE_SESSION_ID`, which `session_paths.py` reads when given none.
-If `$CLAUDE_CODE_SESSION_ID` is unset, pass the transcript path if you were given it, otherwise ask;
-never guess from "newest transcript", since parallel sessions share the project folder.
+If `$CLAUDE_CODE_SESSION_ID` is unset, pass the transcript path if you were given it, or the last
+folder of the scratchpad path in the system prompt
+(`<tmp>/claude-*/<project>/<session-id>/scratchpad`); otherwise ask. Never guess from "newest
+transcript": parallel sessions share the project folder.
 
 ## 2. Inventory
 
