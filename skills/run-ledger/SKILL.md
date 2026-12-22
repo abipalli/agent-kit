@@ -49,13 +49,13 @@ $FP selftest [repo-dir...]                 # policy self-check plus repo config 
 
 ## Merge guard
 
-`fp guard` is a Claude Code `PreToolUse` hook for `Bash`. It blocks `gh pr merge`
-unless the PR's feature-delivery run allows it:
+`fp guard` is a Claude Code `PreToolUse` hook for `Bash`. It blocks `gh pr merge` or
+`glab mr merge` unless the PR's feature-delivery run allows it:
 
 - `metadata.operator_decision.decision` is `approve`; or
 - `fp approve` said `auto` and the repo's `policy.auto_merge` is true.
 
-It finds the run by the PR URL or number in the command. Without one, it uses
+It finds the run by the PR or MR URL or number in the command. Without one, it uses
 the run whose worktree is the current directory. It also blocks when it can't
 reach the ledger.
 

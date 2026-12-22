@@ -26,7 +26,7 @@ Repo config: .feature-pipeline.json at the root of the repo's main checkout; opt
   feature-pipeline.py approve RUN_ID               apply the repo policy to the job worktree, record approve.decided
                                      (feature-delivery runs only: no other kind can merge)
   feature-pipeline.py done RUN_ID [JSON]           mark completed with output
-  feature-pipeline.py guard                        Claude Code PreToolUse hook: blocks `gh pr merge` unless the PR's
+  feature-pipeline.py guard                        Claude Code PreToolUse hook: blocks `gh pr merge` or `glab mr merge` unless the PR's
                                      feature-delivery run was auto-approved with auto_merge on, or a
                                      person approved it (metadata.operator_decision)
   feature-pipeline.py selftest [REPO_DIR...]       policy self-check + validate those repos' configs (no network)
@@ -53,7 +53,7 @@ KEY_FILE = os.path.expanduser("~/.config/feature-pipeline/key")
 CONFIG = ".feature-pipeline.json"
 MERGEABLE = "feature-delivery"
 # gh in command position (start, after ; & | ( or a newline, past VAR=x prefixes), not inside text.
-MERGE = re.compile(r"(?:^|[;&|(\n])\s*(?:\w+=\S*\s+)*(?:\S*/)?gh\s+pr\s+merge\b(?:\s+([^\s'\";&|)]+))?")
+MERGE = re.compile(r"(?:^|[;&|(\n])\s*(?:\w+=\S*\s+)*(?:\S*/)?(?:gh\s+pr|glab\s+mr)\s+merge\b(?:\s+([^\s'\";&|)]+))?")
 REQUIRED = ("base", "lanes_dir", "branch_prefix", "gates")
 # Conventional Commits subject: type, optional (scope), optional !, then a lower-case description with no trailing period.
 COMMIT_SUBJECT = re.compile(r"^(?:feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(?:\([a-z0-9][a-z0-9._/-]*\))?!?: (?![A-Z\s])\S.*(?<![.\s])$")
@@ -383,7 +383,7 @@ def guard(hook):
         meta = json.loads(meta) if isinstance(meta, str) else meta
         url = str(meta.get("pr") or "").rstrip("/")
         wt = meta.get("worktree")
-        if (pr and url and (url == pr or url.endswith(f"/pull/{pr}"))) or (not pr and wt and os.path.realpath(wt) == cwd):
+        if (pr and url and (url == pr or url.endswith((f"/pull/{pr}", f"/-/merge_requests/{pr}")))) or (not pr and wt and os.path.realpath(wt) == cwd):
             why = merge_allowed(meta, lambda: repo_auto_merge(meta.get("repo")))
             if why is None:
                 return
@@ -461,6 +461,13 @@ def selftest(repos):
     assert MERGE.search("GH_TOKEN=x /usr/bin/gh pr merge 7")[1] == "7"
     assert MERGE.search("echo hi\ngh pr merge 7;")[1] == "7"
     assert not MERGE.search("printf '{\"command\":\"gh pr merge 7\"}'") and not MERGE.search("echo 'run gh pr merge'")
+    assert MERGE.search("glab mr merge") and MERGE.search("glab mr merge")[1] is None
+    assert MERGE.search("glab mr merge 7 --squash")[1] == "7"
+    assert MERGE.search("cd x && glab mr merge https://gitlab.example.com/g/p/-/merge_requests/7")[1] == "https://gitlab.example.com/g/p/-/merge_requests/7"
+    assert MERGE.search("GITLAB_TOKEN=x /usr/local/bin/glab mr merge 7")[1] == "7"
+    assert MERGE.search("echo hi\nglab mr merge 7;")[1] == "7"
+    assert not MERGE.search("glab mr view 7") and not MERGE.search("glab mr create --fill")
+    assert not MERGE.search("printf '{\"command\":\"glab mr merge 7\"}'") and not MERGE.search("echo 'run glab mr merge'")
     checked = 0
     for repo in repos:
         c = load_config(repo_root(repo))
