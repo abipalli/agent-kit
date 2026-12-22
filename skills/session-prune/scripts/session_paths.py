@@ -18,6 +18,7 @@ WRITE_CMDS = re.compile(r"""
       | git (?:\s+-[Cc]\s+(?:"[^"]*"|'[^']*'|\S+) | \s+--\S+)* \s+ (?:clone|worktree\s+add|bundle\s+create) )
     (?![\w./-])""", re.X)
 QUOTED_RE = re.compile(r"""\\. | '[^']*' | "(?:\\.|[^"\\])*" """, re.X)  # escapes and quotes
+REDIRECT_RE = re.compile(r"(?:(?<!\S)\d+)?(?:&>>?|>[>|&]?|<{1,3})\s*\S*")  # a redirection and its target
 COMMENT_RE = re.compile(r"(?<![^\s;&|(])\#[^\n]* | " + QUOTED_RE.pattern, re.X)  # comments, past quotes and escapes
 
 
@@ -65,13 +66,13 @@ def paths_from_bash(cmd):
     for m in re.finditer(r"\b([A-Za-z_]\w*)=([~/$][^\s;&|]*)", cmd):
         env[m.group(1)] = expand(m.group(2), env)
     written = set()
-    for m in re.finditer(r">>?\s*([~/$][^\s;&|)]*)", cmd):          # redirections
+    for m in re.finditer(r">[>|]?\s*([~/$][^\s;&|)]*)", cmd):         # redirections
         written.add(expand(m.group(1), env))
     masked, start = mask(cmd), 0
-    for m in [*re.finditer(r"&&|\|\||\|&|(?<![<>])&|[|;\n]", masked), None]:
+    for m in [*re.finditer(r"&&|\|\||\|&|(?<![<>])&(?!>)|(?<!>)\||[;\n]", masked), None]:
         seg, start = cmd[start:m.start() if m else len(cmd)], m.end() if m else len(cmd)
         if WRITE_CMDS.search(seg):
-            toks = re.findall(r"""[~/$][^\s'"`)<>]*""", seg)
+            toks = re.findall(r"""[~/$][^\s'"`)<>]*""", REDIRECT_RE.sub(" ", seg))
             if toks:
                 written.add(expand(toks[-1], env))                      # last path arg = destination
     for m in PATH_RE.finditer(cmd):
@@ -253,6 +254,12 @@ def selftest():
         assert sorted(p for p, w in paths_from_bash(cmd) if w and p != "/dev/null") == (["/tmp/f"] if cmd == here else []) + ["/tmp/w"], cmd
     assert dict(paths_from_bash("cat /tmp/r 2>&1 | grep install"))["/tmp/r"] is False
     assert dict(paths_from_bash(here))["/tmp/r"] is False
+    for cmd, want in (("cp &>/dev/null a /tmp/w", ["/tmp/w"]), ("cp a /tmp/w >| /tmp/log", ["/tmp/log", "/tmp/w"]),
+                      ("cp >|/tmp/log a /tmp/w", ["/tmp/log", "/tmp/w"]), ("cp a /tmp/w 2>/dev/null", ["/tmp/w"]),
+                      ("cp a /tmp/w >/dev/null 2>&1", ["/tmp/w"]), ("cp a /tmp/w2>/dev/null", ["/tmp/w2"]),
+                      ("tee /tmp/w < /tmp/r", ["/tmp/w"]), ('tee /tmp/w <<< "$HOME/r"', ["/tmp/w"]),
+                      ("cat f > /tmp/out", ["/tmp/out"]), ("cp a /tmp/w & cat /tmp/r", ["/tmp/w"])):
+        assert sorted(p for p, w in paths_from_bash(cmd) if w and p != "/dev/null") == want, cmd
     for a in (["--scratchpad"], ["--scratchpad", "--json"]):
         r = subprocess.run([sys.executable, __file__, "x", *a], capture_output=True, text=True)
         assert "--scratchpad needs a directory" in r.stderr, a
