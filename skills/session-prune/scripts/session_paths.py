@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """List every filesystem path a Claude Code session touched, with its current state.
 
-usage: session_paths.py <session-id | transcript.jsonl> [--json]
+usage: session_paths.py [<session-id | transcript.jsonl>] [--scratchpad <dir>] [--json]
+                                              id defaults to $CLAUDE_CODE_SESSION_ID
        session_paths.py --skills [--json]     where each installed skill is defined
        session_paths.py --selftest
 """
@@ -10,10 +11,15 @@ from pathlib import Path
 
 HOME = str(Path.home())
 PATH_RE = re.compile(r"""(?:~|\$HOME|/Users/[^/\s'"`]+|/home/[^/\s'"`]+|/private/tmp|/tmp|/opt|/var/folders|/etc)(?:/[^\s'"`;|&)<>,]*)?""")
-WRITE_CMDS = re.compile(r"\b(mkdir|cp|mv|ln|tee|touch|git\s+clone|git\s+worktree\s+add|git\s+bundle\s+create|install)\b")
+WRITE_CMDS = re.compile(r"""(?<![\w./~-])(?:(?:~|\$HOME|\.{1,2})?(?:/[\w.-]+)*/s?bin/)?
+    (?:mkdir|cp|mv|ln|tee|touch|install|git(?:\s+-[Cc]\s+\S+|\s+--\S+)*\s+(?:clone|worktree\s+add|bundle\s+create))(?![\w./-])""", re.X)
+QUOTED = re.compile(r"'[^'\n]*'|\"(?:\\.|[^\"\\\n])*\"")
 
 
 def find_transcript(arg):
+    arg = arg or os.environ.get("CLAUDE_CODE_SESSION_ID")
+    if not arg:
+        sys.exit("no session id: pass one, or run inside Claude Code ($CLAUDE_CODE_SESSION_ID)")
     p = Path(arg).expanduser()
     if p.suffix == ".jsonl" and p.exists():
         return p
@@ -39,7 +45,8 @@ def paths_from_bash(cmd):
     written = set()
     for m in re.finditer(r">>?\s*([~/$][^\s;&|)]*)", cmd):          # redirections
         written.add(expand(m.group(1), env))
-    for seg in re.split(r"&&|\|\||;|\n", cmd):
+    masked = QUOTED.sub(lambda m: re.sub(r"[&|;]", "_", m.group(0)), cmd)
+    for seg in re.split(r"&&|\|\||\|&|[|&;\n]", masked):
         if WRITE_CMDS.search(seg):
             toks = [t for t in re.findall(r"""[~/$][^\s'"`;|&)<>]*""", seg)]
             if toks:
@@ -187,6 +194,22 @@ def selftest():
     body = "cat > /tmp/out.md <<'EOF'\nsee /tmp/not-a-path and ~/nope\nEOF\necho done"
     got = dict(paths_from_bash(body))
     assert "/tmp/out.md" in got and "/tmp/not-a-path" not in got, got
+    got = dict(paths_from_bash("cat ~/.pi/agent/settings.json | grep -n install"))
+    assert got[f"{HOME}/.pi/agent/settings.json"] is False, got
+    got = dict(paths_from_bash("cat ~/x/install.sh ~/.pi/agent/settings.json"))
+    assert not any(got.values()), got
+    assert dict(paths_from_bash("echo x | tee /tmp/f"))["/tmp/f"] is True
+    assert dict(paths_from_bash("sudo cp a /tmp/b"))["/tmp/b"] is True
+    assert dict(paths_from_bash("for f in a; do (cp $f /tmp/c); done"))["/tmp/c"] is True
+    for cmd in ("x=$(mkdir /tmp/w)", "x=`mkdir /tmp/w`", "\\cp a /tmp/w", "/bin/cp a /tmp/w",
+                "/usr/local/bin/install -m644 a /tmp/w", "~/.local/bin/cp a /tmp/w", "$HOME/bin/mkdir /tmp/w",
+                "./bin/install a /tmp/w", "git -C /r worktree add /tmp/w", "git --git-dir=/r/.git worktree add /tmp/w",
+                "git worktree add -b b/$(date +%s) /tmp/w", "cd /x & mkdir /tmp/w", "make |& tee /tmp/w",
+                "cp $(ls a) /tmp/w", 'cp "a & b" /tmp/w', "cp 'a|b' /tmp/w", 'git commit -m "x | y" && cp "p&q" /tmp/w',
+                "# don't\ncp a /tmp/w && cat /tmp/r\n# it's", 'cp "a;b" /tmp/w', "../bin/cp a /tmp/w"):
+        assert dict(paths_from_bash(cmd))["/tmp/w"] is True, cmd
+    for cmd in ("~/x/install.sh /tmp/w", "ls ~/x/cp-tool /tmp/w", "ls --install /tmp/w", "cat ~/cp/a /tmp/w"):
+        assert dict(paths_from_bash(cmd))["/tmp/w"] is False, cmd
     assert zone("/tmp/x/scratch/a", "/tmp/x/scratch") == "scratchpad"
     assert tier("x", "/r", {"/r"}) == "employer"
     assert tier("git@host:team/x.git", "/s", set()) == "personal"
@@ -204,15 +227,20 @@ if __name__ == "__main__":
         for r in rows:
             print(f"  {r['skill']:22} {r['tier']:10} {r['remote'] or r['repo'] or '-'}  ({r['path']})")
         sys.exit()
-    if len(sys.argv) < 2:
-        sys.exit(__doc__)
-    t = find_transcript(sys.argv[1])
+    args, scratch = sys.argv[1:], None
+    if "--scratchpad" in args:
+        i = args.index("--scratchpad")
+        if i + 1 == len(args):
+            sys.exit("--scratchpad needs a directory")
+        scratch = os.path.normpath(os.path.expanduser(args[i + 1]))
+        del args[i:i + 2]
+    t = find_transcript(next((a for a in args if not a.startswith("--")), None))
     sid = t.stem
-    scratch = next((str(p) for r in ("/private/tmp", "/tmp") for p in Path(r).glob(f"claude-*/*/{sid}/scratchpad")), None)
+    scratch = scratch or next((str(p) for r in ("/private/tmp", "/tmp") for p in Path(r).glob(f"claude-*/*/{sid}/scratchpad")), None)
     rows = describe(collect(t), scratch)
     if "--json" in sys.argv:
         print(json.dumps({"session": sid, "transcript": str(t), "scratchpad": scratch, "paths": rows}, indent=1)); sys.exit()
-    print(f"session {sid}\ntranscript {t}\nscratchpad {scratch}\n")
+    print(f"session {sid}\ntranscript {t}\nscratchpad {scratch or 'unknown (pass --scratchpad)'}\n")
     cur = None
     for r in rows:
         if r["zone"] != cur:
