@@ -1,6 +1,6 @@
 ---
 name: idea-side-session
-model: sonnet
+model: balanced
 effort: low
 description: "Take a spontaneous idea into its own side session and the feature pipeline: score it, open a run, run a question register into scope, and leave it backlogged or ready to build. Use for \"would be nice to…\", \"what if…\", \"open a side session for it\"."
 metadata:

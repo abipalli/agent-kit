@@ -1,6 +1,6 @@
 ---
 name: start
-model: sonnet
+model: balanced
 effort: low
 description: "Gate every new task: triage it, and if it is pipelined, kick off the run with fp-start. Use for \"/start <task>\" and at the start of any new task."
 metadata:

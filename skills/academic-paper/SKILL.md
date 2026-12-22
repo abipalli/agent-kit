@@ -1,6 +1,6 @@
 ---
 name: academic-paper
-model: opus
+model: reasoning
 effort: high
 description: "Write and review academic papers on applied cryptography, consensus, TEEs and post-quantum cryptography. Use to write, edit or review sections of a research paper, whitepaper or spec, especially LaTeX with protocol design, security analysis or performance evaluation."
 ---

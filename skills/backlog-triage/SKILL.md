@@ -1,6 +1,6 @@
 ---
 name: backlog-triage
-model: opus
+model: reasoning
 effort: high
 description: "Review finished work and timelines, scope new work into tickets and triage the backlog with markers (feel, think, do; p1-p3; milestone), then register them in the tracker. Use for \"triage the backlog\", \"cut tickets\", \"what's done and what's next\"."
 metadata:

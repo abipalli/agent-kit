@@ -49,7 +49,7 @@ class Base(unittest.TestCase):
 
 class Checks(Base):
     def test_valid_skill(self):
-        self.skill("good", model="opus")
+        self.skill("good", model="reasoning")
         v.check_skills()
         self.assertEqual(v.errors, [])
 
@@ -65,8 +65,8 @@ class Checks(Base):
         self.assertErr("must equal the directory name")
 
     def test_call_lowers_tier(self):
-        self.skill("low", model="sonnet")
-        self.skill("high", model="opus", metadata={"calls": ["low"]})
+        self.skill("low", model="balanced")
+        self.skill("high", model="reasoning", metadata={"calls": ["low"]})
         v.check_skills()
         self.assertErr("whose tier is lower")
 

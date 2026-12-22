@@ -1,6 +1,6 @@
 ---
 name: session-prune
-model: opus
+model: reasoning
 effort: high
 description: "End a session stateless: inventory every path and outside change it made, move anything of value out of temp locations into its durable home, confirm which repo each skill lives in, delete the rest. Use for \"prune this session\", \"clean up the session\", \"make this stateless\"."
 ---

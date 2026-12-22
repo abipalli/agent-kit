@@ -1,6 +1,6 @@
 ---
 name: triage
-model: sonnet
+model: balanced
 effort: low
 description: "Score a new task with work-evaluation and route it: dropped, direct, backlogged or pipelined. Opens the run for every route except pipelined and prints the gate line. Use for \"triage this\" or as the first half of /start."
 metadata:

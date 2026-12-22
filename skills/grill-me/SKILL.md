@@ -1,6 +1,6 @@
 ---
 name: grill-me
-model: opus
+model: reasoning
 effort: high
 description: "Interview the user about a plan, design or idea until every branch is resolved, then write down what was settled. Use for \"grill me\", \"stress-test this plan\", \"poke holes in this design\", or before scoping work whose approach is still open."
 metadata:

@@ -1,6 +1,6 @@
 ---
 name: feature-pipeline
-model: sonnet
+model: balanced
 effort: medium
 description: "Take one work item from intake to an approved PR: scope, optional spikes, build in worktrees, a review panel and an approval gate, with every stage recorded on a durable run. Use for \"feature-pipeline\", \"pipeline this issue\", \"resume job <id>\"."
 metadata:

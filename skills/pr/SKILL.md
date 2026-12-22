@@ -1,6 +1,6 @@
 ---
 name: pr
-model: sonnet
+model: balanced
 effort: medium
 metadata:
   calls: ["deep-code-review"]

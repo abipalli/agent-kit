@@ -1,6 +1,6 @@
 ---
 name: re-review
-model: opus
+model: reasoning
 effort: high
 metadata:
   calls: ["rust-review"]

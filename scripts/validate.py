@@ -13,7 +13,7 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
-MODELS = ["haiku", "sonnet", "opus"]
+MODELS = ["fast", "balanced", "reasoning"]
 EFFORTS = ["low", "medium", "high", "xhigh", "max"]
 ACCESS = {"read-only", "worktree", "publish"}
 # Every installed skill's description sits in the agent's context all the time.
@@ -232,14 +232,14 @@ def check_tree():
 
 
 def selftest():
-    assert lowers({"model": "opus"}, {"model": "sonnet"})
+    assert lowers({"model": "reasoning"}, {"model": "balanced"})
     assert lowers({"effort": "xhigh"}, {"effort": "high"})
-    assert not lowers({"model": "sonnet", "effort": "medium"}, {"model": "opus", "effort": "xhigh"})
-    assert not lowers({"model": "opus"}, {})  # unset callee inherits
-    assert not lowers({}, {"model": "haiku"})  # unset caller: nothing to lower
+    assert not lowers({"model": "balanced", "effort": "medium"}, {"model": "reasoning", "effort": "xhigh"})
+    assert not lowers({"model": "reasoning"}, {})  # unset callee inherits
+    assert not lowers({}, {"model": "fast"})  # unset caller: nothing to lower
     assert PRIVATE[0][0].search("see /home/me/x") and not PRIVATE[0][0].search("a/home/b")
     assert PRIVATE[2][0].search("me@corp.com") and not PRIVATE[2][0].search("1+me@users.noreply.github.com")
-    fm = {"name": "x", "description": "Does: things, then # more", "model": "opus",
+    fm = {"name": "x", "description": "Does: things, then # more", "model": "reasoning",
           "metadata": {"calls": ["a", "b"], "pipeline": {"stages": [{"id": "s", "verdicts": ["ok"]}]}}}
     canon = "\n".join(emit(fm))
     assert yaml.safe_load(canon) == fm, canon

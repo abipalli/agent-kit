@@ -1,7 +1,7 @@
 ---
 name: deep-code-review
 description: "Deep multi-agent review of a diff, branch or GitHub PR: does it solve the right problem, plus parallel correctness, design, edge-case and over-engineering passes, with calibrated findings. Use for \"deep code review\", \"review this PR / diff / branch\"."
-model: opus
+model: reasoning
 effort: xhigh
 metadata:
   calls: ["ponytail-review", "rust-review", "ui-review"]

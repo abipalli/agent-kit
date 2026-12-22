@@ -1,6 +1,6 @@
 ---
 name: fp-start
-model: sonnet
+model: balanced
 effort: low
 description: "Kick off a triaged, pipelined task: ask one pre-run question (launcher, stop point, repo) with inferred defaults, open the run and start feature-pipeline. Use after triage routes to pipelined, or for \"start the pipeline for this\"."
 metadata:

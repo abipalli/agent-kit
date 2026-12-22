@@ -1,6 +1,6 @@
 ---
 name: social-post
-model: sonnet
+model: balanced
 effort: medium
 description: "Write, edit or review LinkedIn and other social posts from a real case, then humanize and QA them. Use for \"write a post\", \"turn this case into a post\", \"review this draft\", \"is this post ready\", \"make it sound human\"."
 metadata:

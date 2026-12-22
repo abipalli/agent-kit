@@ -1,6 +1,6 @@
 ---
 name: repo-review
-model: opus
+model: reasoning
 effort: xhigh
 description: "Whole-repository audit: architecture, correctness, security, concurrency, operations, tests and maintainability, with fixes triaged. Use for \"review this repo\", \"audit this codebase\". For diffs or PRs use deep-code-review."
 ---
