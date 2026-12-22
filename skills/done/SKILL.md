@@ -12,8 +12,10 @@ names it as pending on the user. Touch nothing another session owns.
 
 ## 1. Handoffs
 
-Live tasks are in `~/.agents/handoffs/*.md` (`~/.claude/rules/handoffs.md`). This session owns a file
-when its `from`, `owner` or `session` names this session or a worker this session dispatched.
+Live tasks are in `~/.agents/handoffs/*.md`. This session owns a file when its `from`, `owner` or
+`session` names this session or a worker this session dispatched. If `~/.agents/handoffs` is missing
+or holds no file this session owns, skip the handoff checks; still release settled Orca workers this
+session started.
 
 - Worker finished: check `status` is `done` and `## Results` ends with the final answer. If the worker
   didn't write it, add it from the worker's report. If later events changed the outcome (the plan
