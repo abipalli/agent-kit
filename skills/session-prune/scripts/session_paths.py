@@ -17,12 +17,13 @@ WRITE_CMDS = re.compile(r"""
     (?: mkdir|cp|mv|ln|tee|touch|install
       | git (?:\s+-[Cc]\s+(?:"[^"]*"|'[^']*'|\S+) | \s+--\S+)* \s+ (?:clone|worktree\s+add|bundle\s+create) )
     (?![\w./-])""", re.X)
-UNSPLIT = re.compile(r"""(?<![^\s;&|(])\#[^\n]* | \\. | '[^']*' | "(?:\\.|[^"\\])*" """, re.X)  # comments, escapes, quotes
+QUOTED_RE = re.compile(r"""\\. | '[^']*' | "(?:\\.|[^"\\])*" """, re.X)  # escapes and quotes
+COMMENT_RE = re.compile(r"(?<![^\s;&|(])\#[^\n]* | " + QUOTED_RE.pattern, re.X)  # comments, past quotes and escapes
 
 
 def mask(cmd):
-    """cmd with every & | ; or newline that does not separate commands blanked, same length."""
-    s = UNSPLIT.sub(lambda m: re.sub(r"[&|;\n()`]", "_", m.group(0)), cmd)
+    """cmd with & | ; ( ) ` and newlines blanked inside quotes and escapes, and | inside $(...) or backticks; same length."""
+    s = QUOTED_RE.sub(lambda m: re.sub(r"[&|;\n()`]", "_", m.group(0)), cmd)
     out, depth, tick = list(s), 0, 0
     for i, c in enumerate(s):
         if c == "(" and (depth or s[i - 1:i] in ("$", "<", ">")):
@@ -58,7 +59,8 @@ def expand(path, env):
 def paths_from_bash(cmd):
     """(path, written?) pairs from one shell command; resolves VAR=path set in the same command."""
     # Heredoc bodies are file content, not commands: drop them, keep the line that opens them.
-    cmd = re.sub(r"<<-?\s*(['\"]?)(\w+)\1[^\n]*\n.*?\n\2(?=\n|$)", lambda m: m.group(0).split("\n", 1)[0], cmd, flags=re.S)
+    cmd = re.sub(r"<<(-)?\s*(['\"]?)(\w+)\2[^\n]*\n.*?\n(?(1)\t*)\3(?=\n|$)", lambda m: m.group(0).split("\n", 1)[0], cmd, flags=re.S)
+    cmd = COMMENT_RE.sub(lambda m: "" if m.group(0).startswith("#") else m.group(0), cmd)
     env, out = {}, []
     for m in re.finditer(r"\b([A-Za-z_]\w*)=([~/$][^\s;&|]*)", cmd):
         env[m.group(1)] = expand(m.group(2), env)
@@ -66,7 +68,7 @@ def paths_from_bash(cmd):
     for m in re.finditer(r">>?\s*([~/$][^\s;&|)]*)", cmd):          # redirections
         written.add(expand(m.group(1), env))
     masked, start = mask(cmd), 0
-    for m in [*re.finditer(r"&&|\|\||\|&|[|&;\n]", masked), None]:
+    for m in [*re.finditer(r"&&|\|\||\|&|(?<![<>])&|[|;\n]", masked), None]:
         seg, start = cmd[start:m.start() if m else len(cmd)], m.end() if m else len(cmd)
         if WRITE_CMDS.search(seg):
             toks = re.findall(r"""[~/$][^\s'"`)<>]*""", seg)
@@ -245,6 +247,12 @@ def selftest():
     for cmd in ("cp $(ls a | head -1) /tmp/w", "cp `ls a | head -1` /tmp/w", 'mv "$f" $(echo x | sed s/a/b/) /tmp/w',
                 "x=$(cd /x && mkdir /tmp/w)", "x=$(ls a|/bin/tee /tmp/w)"):
         assert [p for p, w in paths_from_bash(cmd) if w] == ["/tmp/w"], cmd
+    here = "cat > /tmp/f <<-EOF\n\tit's here\n\tEOF\ncp a /tmp/w\nls /tmp/r\necho 'x'"
+    for cmd in ("cp 2>&1 a /tmp/w", "cp >/dev/null 2>&1 a /tmp/w", "cp a /tmp/w &>/dev/null", "cp a /tmp/w # done && ls /tmp/r",
+                "cp a /tmp/w # copy to /tmp/r", "cp ~/.zshrc /tmp/w  # backup; restore: cp /tmp/w ~/.zshrc", here):
+        assert sorted(p for p, w in paths_from_bash(cmd) if w and p != "/dev/null") == (["/tmp/f"] if cmd == here else []) + ["/tmp/w"], cmd
+    assert dict(paths_from_bash("cat /tmp/r 2>&1 | grep install"))["/tmp/r"] is False
+    assert dict(paths_from_bash(here))["/tmp/r"] is False
     for a in (["--scratchpad"], ["--scratchpad", "--json"]):
         r = subprocess.run([sys.executable, __file__, "x", *a], capture_output=True, text=True)
         assert "--scratchpad needs a directory" in r.stderr, a
