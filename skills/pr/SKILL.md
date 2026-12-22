@@ -263,7 +263,7 @@ for under 40 lines including the template's checklists:
   review-tool round logs, and @-mentions (ping reviewers in Slack or a comment).
   Drop template subsections that do not apply instead of leaving empty headings.
 
-Draft the body in a subagent on the `sonnet` tier (the mid-tier model of
+Draft the body in a subagent on the `balanced` tier (the mid-tier model of
 whatever runtime you are in), not in the main session. Give it the commits, the diff stat, the verification results, the
 template, and the rules above, and ask it to trim to the rules. Check its draft
 against the rules and the diff (every claim true at the current head) before

@@ -25,9 +25,9 @@ marks a skill that other skills call: it runs at its caller's tier (see
 
 | Skill | Tier | Use it to |
 | :--- | :--- | :--- |
-| [`deep-code-review`](skills/deep-code-review/SKILL.md) | opus / xhigh | review a diff, branch or PR in depth, with parallel passes and calibrated findings |
-| [`repo-review`](skills/repo-review/SKILL.md) | opus / xhigh | audit a whole repository and triage the fixes |
-| [`re-review`](skills/re-review/SKILL.md) | opus / high | check a PR's updates against your earlier review |
+| [`deep-code-review`](skills/deep-code-review/SKILL.md) | reasoning / xhigh | review a diff, branch or PR in depth, with parallel passes and calibrated findings |
+| [`repo-review`](skills/repo-review/SKILL.md) | reasoning / xhigh | audit a whole repository and triage the fixes |
+| [`re-review`](skills/re-review/SKILL.md) | reasoning / high | check a PR's updates against your earlier review |
 | [`rust-review`](skills/rust-review/SKILL.md) | inherits | add a Rust idiom lane to a review |
 | [`ui-review`](skills/ui-review/SKILL.md) | inherits | add a strict UI lane to a review of anything a person sees |
 | [`rust-best-practices`](skills/rust-best-practices/SKILL.md) | inherits | write or refactor idiomatic Rust (adapted from Apollo GraphQL) |
@@ -38,19 +38,19 @@ marks a skill that other skills call: it runs at its caller's tier (see
 | Skill | Tier | Use it to |
 | :--- | :--- | :--- |
 | [`human-copy`](skills/human-copy/SKILL.md) | inherits | write or edit copy that reads like a person wrote it, with a scanner for machine-sounding tells |
-| [`academic-paper`](skills/academic-paper/SKILL.md) | opus / high | write and review research papers on cryptography, consensus and TEEs, LaTeX included |
+| [`academic-paper`](skills/academic-paper/SKILL.md) | reasoning / high | write and review research papers on cryptography, consensus and TEEs, LaTeX included |
 
 ### Planning
 
 | Skill | Tier | Use it to |
 | :--- | :--- | :--- |
-| [`grill-me`](skills/grill-me/SKILL.md) | opus / high | get interviewed on a plan or design until every branch is resolved (adapted from Matt Pocock's skills) |
+| [`grill-me`](skills/grill-me/SKILL.md) | reasoning / high | get interviewed on a plan or design until every branch is resolved (adapted from Matt Pocock's skills) |
 
 ### Shipping
 
 | Skill | Tier | Use it to |
 | :--- | :--- | :--- |
-| [`pr`](skills/pr/SKILL.md) | sonnet / medium | make a change and open a PR from your fork |
+| [`pr`](skills/pr/SKILL.md) | balanced / medium | make a change and open a PR from your fork |
 | [`merge`](skills/merge/SKILL.md) | inherits | approve and squash-merge a PR |
 | [`github-updates`](skills/github-updates/SKILL.md) | inherits | brief the PRs that need you across your repos |
 
@@ -70,7 +70,7 @@ feature-pipeline
 
 | Skill | Tier | Role |
 | :--- | :--- | :--- |
-| [`feature-pipeline`](skills/feature-pipeline/SKILL.md) | sonnet / medium | the conductor: plans, routes, records |
+| [`feature-pipeline`](skills/feature-pipeline/SKILL.md) | balanced / medium | the conductor: plans, routes, records |
 | [`run-ledger`](skills/run-ledger/SKILL.md) | inherits | run state, repo gates and the approval policy (`scripts/feature-pipeline.py`) |
 | `stage-intake` … `stage-approve` | inherit | one skill per stage |
 
@@ -93,7 +93,7 @@ feature-pipeline
 
 | Skill | Tier | Use it to |
 | :--- | :--- | :--- |
-| [`backlog-triage`](skills/backlog-triage/SKILL.md) | opus / high | review finished work and timelines, scope work into tickets, triage the backlog with kind (`feel`, `think`, `do`), priority and milestone markers, and register the tickets |
+| [`backlog-triage`](skills/backlog-triage/SKILL.md) | reasoning / high | review finished work and timelines, scope work into tickets, triage the backlog with kind (`feel`, `think`, `do`), priority and milestone markers, and register the tickets |
 
 The `scoper` runs the read-only modes and returns a triage record; registering tickets needs tracker
 write access, so a conductor or a person applies it. Automation takes tickets that are `do`, have a
@@ -125,7 +125,7 @@ sends or commits goes to a person.
 | :--- | :--- | :--- |
 | [`vault`](skills/vault/SKILL.md) | inherits | load, query and update your persistent Markdown memory at `~/.agents/vault` |
 | [`done`](skills/done/SKILL.md) | inherits | close a session: settle handoffs and sent drafts, record decisions, prune, say if it is safe to clear |
-| [`session-prune`](skills/session-prune/SKILL.md) | opus / high | inventory what a session wrote, move what matters to its durable home, delete the rest |
+| [`session-prune`](skills/session-prune/SKILL.md) | reasoning / high | inventory what a session wrote, move what matters to its durable home, delete the rest |
 
 ### Vendored skill packs
 
