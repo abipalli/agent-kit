@@ -12,7 +12,7 @@ layout, frontmatter, tiers and style; read it first and don't restate it here.
 
 - Subjects and branches follow [Commits, branches and PRs](CONVENTIONS.md#commits-branches-and-prs).
 - One logical change per commit, self-contained and cherry-pickable.
-- No AI attribution: no `Co-authored-by` or "Generated with" trailers.
+- No AI attribution, except the `Assisted-by: <tool>` trailer an organization requires: no `Co-authored-by` or "Generated with" trailers.
 - Never push, open a PR, or rewrite history unless asked.
 
 ## Repo rules

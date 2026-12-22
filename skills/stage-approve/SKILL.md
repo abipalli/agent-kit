@@ -49,7 +49,7 @@ $FP step RUN_ID approve pr.opened '{"pr": "<url>"}'
 - The PR body states the problem, the approach, the alternatives considered, how
   it was verified, the review rounds, and the approval decision with its reasons.
   It does not list commits or files.
-- No AI attribution: no `Co-authored-by` or "Generated with" trailers.
+- No AI attribution, except the `Assisted-by: <tool>` trailer an organization requires: no `Co-authored-by` or "Generated with" trailers.
 
 ## 3a. Auto, with `auto_merge: true`
 

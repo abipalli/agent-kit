@@ -201,7 +201,7 @@ Every commit subject and PR title follows [Conventional Commits](https://www.con
 - PR bodies follow the `pr` skill: Summary, Details, Testing, under 40 lines.
 - The pipeline enforces this: `fp gates` fails a lane whose commit subjects do not match, and the
   `pr`, `stage-approve` and `merge` skills require a conventional PR title.
-- No agent attribution: no `Co-Authored-By` trailers and no "Generated with" footers.
+- No agent attribution, except the `Assisted-by: <tool>` trailer an organization requires: no `Co-Authored-By` trailers and no "Generated with" footers.
 
 ## Tooling and durable paths
 

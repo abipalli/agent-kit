@@ -165,8 +165,8 @@ stateDiagram-v2
   stage's go-ahead.
 - Every commit subject and PR title is a Conventional Commit, `<type>(<scope>): <description>`.
   The `commits` gate in `fp gates` fails the lane otherwise, and approval then goes to a person.
-- No AI attribution in commits or PRs: no `Co-authored-by` or "Generated with"
-  trailers.
+- No AI attribution in commits or PRs, except the `Assisted-by: <tool>` trailer an organization
+  requires: no `Co-authored-by` or "Generated with" trailers.
 - Spike code never lands. Spikes run in throwaway worktrees that the build stage
   never reads.
 
