@@ -34,6 +34,15 @@ Then find the target repo's local main checkout. If more than one checkout
 matches, list them and ask; do not guess. Read its settings with `$FP config`
 (see `run-ledger`).
 
+## Verify
+
+Before `step.completed`, the conductor re-checks the scoper's work itself and records it in `verification`
+(`verifier: rerun`):
+
+- re-read the source (`gh issue view`, or the text as given) and confirm `ask` is a verbatim quote;
+- run `git -C <checkout> rev-parse --show-toplevel` and `git -C <checkout> rev-parse --verify <base>`;
+  both must succeed.
+
 ## Record
 
 ```json
@@ -45,6 +54,10 @@ matches, list them and ask; do not guess. Read its settings with `$FP config`
   "context_links": [],
   "repo": {"name": "", "checkout": "", "base": ""},
   "requester": "",
+  "verification": {"verifier": "rerun",
+    "proof": [{"claim": "base resolves", "command": "git -C <checkout> rev-parse --verify <base>", "output": "<worker-pasted, trimmed>"}],
+    "rerun": [{"command": "git -C <checkout> rev-parse --verify <base>", "exit": 0, "matches": true, "note": ""}],
+    "rerun_by": "conductor", "verified": true},
   "next": "scope"}}
 ```
 
