@@ -203,3 +203,8 @@ Every commit subject and PR title follows [Conventional Commits](https://www.con
 - The pipeline enforces this: `fp gates` fails a lane whose commit subjects do not match, and the
   `pr`, `stage-approve` and `merge` skills require a conventional PR title.
 - No agent attribution: no `Co-Authored-By` trailers and no "Generated with" footers.
+
+## Tooling and durable paths
+
+- Never hand-edit tool-managed files (Orca hooks, synced skills); modify them at the source or via the managing tool.
+- Never reference scratchpad paths in durable scripts or configs; store certs and configs under `~/.agents/` or tracked repos.
