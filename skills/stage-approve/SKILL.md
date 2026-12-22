@@ -26,6 +26,12 @@ The policy is code, not judgement. Don't override an exit 3.
 
 ## 2. Open the PR
 
+Refuse to open it unless the run holds a `review` record for the current head with verdict `clean`, or the
+owner accepted the open findings. A change built outside the pipeline gets `stage-review` first.
+
+On a GitLab remote use `glab mr create --draft --source-branch <branch> --target-branch <base> --title ... --description ...`
+in place of `gh pr create`; everything else below applies.
+
 Open it either way:
 
 ```sh
