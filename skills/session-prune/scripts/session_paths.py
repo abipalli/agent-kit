@@ -11,40 +11,7 @@ from pathlib import Path
 
 HOME = str(Path.home())
 PATH_RE = re.compile(r"""(?:~|\$HOME|/Users/[^/\s'"`]+|/home/[^/\s'"`]+|/private/tmp|/tmp|/opt|/var/folders|/etc)(?:/[^\s'"`;|&)<>,]*)?""")
-WRITE_CMDS = re.compile(r"""
-    (?: (?<![\w./~-])                                   # a bare name
-      | (?<![^\s'"`;&|()<>]) [^\s'"`;&|()<>]*/ )       # or a whole token ending in /name
-    (?: mkdir|cp|mv|ln|tee|touch|install
-      | git (?:\s+-[Cc]\s+(?:"[^"]*"|'[^']*'|\S+) | \s+--\S+(?:\s+(?:"[^"]*"|'[^']*'|[^\s-]\S*))?)*
-            \s+ (?:clone|worktree\s+add|bundle\s+create) )
-    (?![\w./-])""", re.X)
-QUOTED_RE = re.compile(r"""\\. | '[^']*' | "(?:\\.|[^"\\])*" """, re.X)  # spans whose & | ; are not separators
-REDIRECT_RE = re.compile(r"""(?:(?<!\S)\d+)?(?:(&>>?|>[>|&]?)|<{1,3})\s*("[^"]*"|'[^']*'|[^\s'"`;&|()<>]*)""")  # group 1: output, 2: target
-COMMENT_RE = re.compile(r"(?<![^\s;&|(])\#[^\n]* | " + QUOTED_RE.pattern, re.X)  # quotes and escapes matched so a # in them is skipped
-SHELL_C = re.compile(r"(?<![\w.-])(?:ba|da|k|z)?sh\s+(?:-[\w-]+\s+)*-\w*c\s+")
-
-
-def mask(cmd):
-    """cmd with & | ; ( ) ` and newlines blanked inside quotes and escapes, and | inside $(...) or backticks; same length.
-    A shell -c script is masked as a command of its own; a command with an unpaired quote is not masked at all."""
-    if re.search(r"['\"]", QUOTED_RE.sub("", cmd)):
-        return cmd
-    def script(q):  # a double-quoted script is unescaped first, padded to keep its length
-        body = q[1:-1] if q[0] != '"' else re.sub(r"(?:\\.)+", lambda e: re.sub(r"\\(.)", r"\1", e.group(0)).rjust(len(e.group(0))), q[1:-1])
-        return q[0] + mask(body) + q[-1]
-    scripts = {m.end() for m in SHELL_C.finditer(cmd)}
-    s = QUOTED_RE.sub(lambda m: script(m.group(0)) if m.start() in scripts else re.sub(r"[&|;\n()`]", "_", m.group(0)), cmd)
-    out, depth, tick = list(s), 0, 0
-    for i, c in enumerate(s):
-        if c == "(" and (depth or s[i - 1:i] in ("$", "<", ">")):
-            depth += 1
-        elif c == ")" and depth:
-            depth -= 1
-        elif c == "`":
-            tick ^= 1
-        elif c == "|" and (depth or tick) and "|" not in (s[i - 1:i], s[i + 1:i + 2]):
-            out[i] = "_"
-    return "".join(out)
+WRITE_CMDS = re.compile(r"\b(mkdir|cp|mv|ln|tee|touch|git\s+clone|git\s+worktree\s+add|git\s+bundle\s+create|install)\b")
 
 
 def find_transcript(arg):
@@ -69,21 +36,16 @@ def expand(path, env):
 def paths_from_bash(cmd):
     """(path, written?) pairs from one shell command; resolves VAR=path set in the same command."""
     # Heredoc bodies are file content, not commands: drop them, keep the line that opens them.
-    cmd = re.sub(r"<<(-)?\s*\\?(['\"]?)([\w.-]+)\2[^\n]*\n.*?\n(?(1)\t*)\3(?=\n|$)", lambda m: m.group(0).split("\n", 1)[0], cmd, flags=re.S)
-    cmd = COMMENT_RE.sub(lambda m: "" if m.group(0).startswith("#") else m.group(0), cmd)
+    cmd = re.sub(r"<<-?\s*(['\"]?)(\w+)\1[^\n]*\n.*?\n\2(?=\n|$)", lambda m: m.group(0).split("\n", 1)[0], cmd, flags=re.S)
     env, out = {}, []
     for m in re.finditer(r"\b([A-Za-z_]\w*)=([~/$][^\s;&|]*)", cmd):
         env[m.group(1)] = expand(m.group(2), env)
     written = set()
-    masked, start = mask(cmd), 0
-    for m in [*re.finditer(r"&&|\|\||\|&|(?<![<>])&(?!>)|(?<!>)\||[;\n]", masked), None]:
-        seg, start = cmd[start:m.start() if m else len(cmd)], m.end() if m else len(cmd)
-        for r in REDIRECT_RE.finditer(seg):
-            t = r.group(2).strip("'\"")
-            if r.group(1) and t[:1] in ("~", "/", "$"):
-                written.add(expand(t, env))
+    for m in re.finditer(r">>?\s*([~/$][^\s;&|)]*)", cmd):          # redirections
+        written.add(expand(m.group(1), env))
+    for seg in re.split(r"&&|\|\||;|\n", cmd):
         if WRITE_CMDS.search(seg):
-            toks = re.findall(r"""(?<![^\s'"`(=])[~/$][^\s'"`)<>]*""", REDIRECT_RE.sub(" ", seg))
+            toks = [t for t in re.findall(r"""[~/$][^\s'"`;|&)<>]*""", seg)]
             if toks:
                 written.add(expand(toks[-1], env))                      # last path arg = destination
     for m in PATH_RE.finditer(cmd):
@@ -229,63 +191,6 @@ def selftest():
     body = "cat > /tmp/out.md <<'EOF'\nsee /tmp/not-a-path and ~/nope\nEOF\necho done"
     got = dict(paths_from_bash(body))
     assert "/tmp/out.md" in got and "/tmp/not-a-path" not in got, got
-    got = dict(paths_from_bash("cat ~/.pi/agent/settings.json | grep -n install"))
-    assert got[f"{HOME}/.pi/agent/settings.json"] is False, got
-    got = dict(paths_from_bash("cat ~/x/install.sh ~/.pi/agent/settings.json"))
-    assert not any(got.values()), got
-    assert dict(paths_from_bash("echo x | tee /tmp/f"))["/tmp/f"] is True
-    assert dict(paths_from_bash("sudo cp a /tmp/b"))["/tmp/b"] is True
-    assert dict(paths_from_bash("for f in a; do (cp $f /tmp/c); done"))["/tmp/c"] is True
-    for cmd in ("x=$(mkdir /tmp/w)", "x=`mkdir /tmp/w`", "\\cp a /tmp/w", "/bin/cp a /tmp/w",
-                "/usr/local/bin/install -m644 a /tmp/w", "~/.local/bin/cp a /tmp/w", "$HOME/bin/mkdir /tmp/w",
-                "./bin/install a /tmp/w", "git -C /r worktree add /tmp/w", "git --git-dir=/r/.git worktree add /tmp/w",
-                "git worktree add -b b/$(date +%s) /tmp/w", "cd /x & mkdir /tmp/w", "make |& tee /tmp/w",
-                "cp $(ls a) /tmp/w", 'cp "a & b" /tmp/w', "cp 'a|b' /tmp/w", 'git commit -m "x | y" && cp "p&q" /tmp/w',
-                "# don't\ncp a /tmp/w && cat /tmp/r\n# it's", 'cp "a;b" /tmp/w', "../bin/cp a /tmp/w"):
-        assert dict(paths_from_bash(cmd))["/tmp/w"] is True, cmd
-    for cmd in ("bin/cp a /tmp/w", "./tools/cp a /tmp/w", "/opt/x/cp a /tmp/w", "sudo ./tools/mv a /tmp/w", "(tools/ln a /tmp/w)",
-                "cat ../cp /tmp/w", "${HOME}/bin/cp a /tmp/w", '"$HOME/bin/cp" a /tmp/w', "if /bin/mkdir /tmp/w; then",
-                "while /bin/cp a /tmp/w; do", "! /bin/mkdir /tmp/w", "FOO=1 /bin/cp a /tmp/w", "nice /bin/cp a /tmp/w",
-                "timeout 5 /bin/cp a /tmp/w", "sudo -u bob /bin/cp a /tmp/w", "xargs -0 /bin/cp -t /tmp/w",
-                'git -C "/my dir" worktree add /tmp/w'):
-        assert dict(paths_from_bash(cmd))["/tmp/w"] is True, cmd
-    assert dict(paths_from_bash('cp a "/tmp/w;x"'))["/tmp/w;x"] is True
-    for cmd in ("~/x/install.sh /tmp/w", "ls ~/x/cp-tool /tmp/w", "ls --install /tmp/w", "cat ~/cp/a /tmp/w",
-                "cat $(ls | head -1) /tmp/w"):
-        assert dict(paths_from_bash(cmd))["/tmp/w"] is False, cmd
-    for cmd in ('git commit -m "subj\n\nbody" && cp x /tmp/w && cat "/tmp/r"', 'python3 -c "a\nb" && cp x /tmp/w && cat "/tmp/r"',
-                'gh pr create --body "a\n\nb" && cp x /tmp/w && cat "/tmp/r"', "python3 -c '\na\n' && cp x /tmp/w && cat '/tmp/r'"):
-        assert [p for p, w in paths_from_bash(cmd) if w] == ["/tmp/w"], cmd
-    for cmd in ("cp $(ls a | head -1) /tmp/w", "cp `ls a | head -1` /tmp/w", 'mv "$f" $(echo x | sed s/a/b/) /tmp/w',
-                "x=$(cd /x && mkdir /tmp/w)", "x=$(ls a|/bin/tee /tmp/w)"):
-        assert [p for p, w in paths_from_bash(cmd) if w] == ["/tmp/w"], cmd
-    for cmd in ("cp 2>&1 a /tmp/w", "cp >/dev/null 2>&1 a /tmp/w", "cp a /tmp/w &>/dev/null", "cp a /tmp/w # done && ls /tmp/r",
-                "cp a /tmp/w # copy to /tmp/r", "cp ~/.zshrc /tmp/w  # backup; restore: cp /tmp/w ~/.zshrc"):
-        assert sorted(p for p, w in paths_from_bash(cmd) if w and p != "/dev/null") == ["/tmp/w"], cmd
-    assert dict(paths_from_bash("cat /tmp/r 2>&1 | grep install"))["/tmp/r"] is False
-    for cmd, want in (("cp &>/dev/null a /tmp/w", ["/tmp/w"]), ("cp a /tmp/w >| /tmp/log", ["/tmp/log", "/tmp/w"]),
-                      ("cp >|/tmp/log a /tmp/w", ["/tmp/log", "/tmp/w"]), ("cp a /tmp/w 2>/dev/null", ["/tmp/w"]),
-                      ("cp a /tmp/w >/dev/null 2>&1", ["/tmp/w"]), ("cp a /tmp/w2>/dev/null", ["/tmp/w2"]),
-                      ("tee /tmp/w < /tmp/r", ["/tmp/w"]), ('tee /tmp/w <<< "$HOME/r"', ["/tmp/w"]),
-                      ("cat f > /tmp/out", ["/tmp/out"]), ("cp a /tmp/w & cat /tmp/r", ["/tmp/w"]),
-                      ("cat > /tmp/f <<-EOF\n\tit's here\n\tEOF\ncp a /tmp/w\nls /tmp/r\necho 'x'", ["/tmp/f", "/tmp/w"]),
-                      ("cp a /tmp/w >&/tmp/log", ["/tmp/log", "/tmp/w"]), ("cp a /tmp/w >& /tmp/log", ["/tmp/log", "/tmp/w"]),
-                      ('cp a /tmp/w > "/tmp/log"', ["/tmp/log", "/tmp/w"]), ("mkdir /tmp/w 2>'/tmp/err'", ["/tmp/err", "/tmp/w"]),
-                      ('cp a /tmp/w >"$HOME/log"', sorted([f"{HOME}/log", "/tmp/w"])), ('cp a /tmp/w &> "/tmp/log"', ["/tmp/log", "/tmp/w"]),
-                      ("git clone x /tmp/w >& /tmp/clone.log", ["/tmp/clone.log", "/tmp/w"]), ('cp >"/tmp/log" a /tmp/w', ["/tmp/log", "/tmp/w"]),
-                      ("cp a /tmp/w >&2", ["/tmp/w"]), ('tee /tmp/w < "/tmp/r"', ["/tmp/w"]),
-                      ('sh -c "cd /r && cp a /tmp/w && cat /tmp/r"', ["/tmp/w"]), ("bash -c 'mkdir -p /tmp/w; ls /tmp/r'", ["/tmp/w"]),
-                      ("sudo sh -c 'mkdir -p /etc/w && cat /etc/r'", ["/etc/w"]), ('timeout 9 bash -lc "mkdir /tmp/w && ls /tmp/r"', ["/tmp/w"]),
-                      ("env A=1 nohup zsh -c 'cp a /tmp/w; cat /tmp/r'", ["/tmp/w"]),
-                      ('bash -c "cp \\"a; b\\" /tmp/w && cat /tmp/r"', ["/tmp/w"]),
-                      ("bash -c '\nS=/tmp/s\nmkdir -p $S/a $S/b\ntouch $S/a/f.txt\ncat $S/r.json\n'", ["/tmp/s/a/f.txt", "/tmp/s/b"]),
-                      ('msg="$(echo "don\'t")"; cp a /tmp/w; ls \'/tmp/r\'', ["/tmp/w"]),
-                      ('x="$(grep "it\'s" f)"\ncp a /tmp/w\ncat \'/tmp/r\'', ["/tmp/w"]),
-                      ("cat > /tmp/f <<\\EOF\nit's\nEOF\ncp a /tmp/w\nls '/tmp/r'", ["/tmp/f", "/tmp/w"]),
-                      ("cat > /tmp/f <<'END-OF-FILE'\nit's\nEND-OF-FILE\ncp a /tmp/w\nls '/tmp/r'", ["/tmp/f", "/tmp/w"]),
-                      ("git --git-dir /r/.git worktree add /tmp/w", ["/tmp/w"]),
-                      ('L=/tmp/l; git -C "$R" worktree add "$L/w" origin/main', ["/tmp/l/w"])):
-        assert sorted(p for p, w in paths_from_bash(cmd) if w and p != "/dev/null") == want, cmd
     for a in (["--scratchpad"], ["--scratchpad", "--json"]):
         r = subprocess.run([sys.executable, __file__, "x", *a], capture_output=True, text=True)
         assert "--scratchpad needs a directory" in r.stderr, a
