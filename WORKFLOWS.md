@@ -45,8 +45,8 @@ No stage output is accepted until its verifier passes. Three rules:
 | review | the validator re-checks each finding at `head_sha`; each lane lists the files it `examined`, and each list is compared with `git diff --name-only` |
 | approve | `fp approve` exit code, recorded verbatim |
 
-`fp approve` sends a run to a person unless intake, scope, build and review (and spike, when it ran) each carry a conductor-verified `verification` block.
-Model choice per role is gated by model-bench evidence in the runtime's own config.
+`fp approve` sends a run to a person unless intake, scope, build and review (and spike, when one ran or the scope lists spikes) each carry a conductor-verified `verification` block.
+Model choice per role is gated by model-bench evidence wherever a launch goes through the tier tool; an owner override such as `ITEM_AGENT_ARGS` skips that gate.
 
 ## 4. Adding a New Specialization
 

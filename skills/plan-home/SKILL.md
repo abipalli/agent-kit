@@ -49,7 +49,7 @@ scripts/spawn-item --name "<display name>" --item "<YYYY-MM-DD> #<n> <item text>
 - Prints `exists <id>` or `created <id>`. An item exists when a worktree under the plan home has the same display
   name, so reruns create nothing.
 - Names follow your placement rules: `<TICKET> <purpose>`, `#<pr> <purpose>`, else `<date> › <purpose>`.
-- Model flags come from `ITEM_AGENT_ARGS`, else `agent-tier conductor --for orca --agent claude`. If neither
+- Model flags come from `ITEM_AGENT_ARGS` (an owner override that skips the tier tool's bench gate), else `agent-tier conductor --for orca --agent claude`. If neither
   works it stops; there is no fallback model.
 - The child starts with the item text as its prompt and follows the items repo's `AGENTS.md`
   (`assets/item-AGENTS.md` is the template).

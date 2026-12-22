@@ -236,8 +236,9 @@ def step(run_id, stage, event, data=None):
         {"metadata": patch if use_file_store() else {**run_meta(run_id), **patch}})
 
 
-TEMPLATE_COMMAND = re.compile(r"(?<![\w>])<[a-z][a-z _.-]*>")
-TEMPLATE_OUTPUT = re.compile(r"<[^<>]*>")
+# The placeholders the stage-*/SKILL.md verification templates contain; selftest checks the list covers them all.
+TEMPLATE_COMMAND = re.compile(r"<(?:checkout|base|path|task check command|spike pass_signal command|review worktree|quoted evidence)>")
+TEMPLATE_OUTPUT = re.compile(r"<(?:worker-pasted, trimmed|approve\.decided event)>")
 
 
 def conductor_verified(record):
@@ -252,7 +253,7 @@ def conductor_verified(record):
             return None
         if any(TEMPLATE_COMMAND.search(x["command"]) for x in xs):
             return None
-        if output and any(TEMPLATE_OUTPUT.fullmatch(str(x.get("output", "")).strip()) for x in xs):
+        if output and any(TEMPLATE_OUTPUT.search(str(x.get("output", ""))) for x in xs):
             return None
         return {x["command"].strip() for x in xs}
 
@@ -508,12 +509,18 @@ def selftest(repos):
                 if not depth:
                     break
             block, found = json.loads(text[i:j + 1]), found + 1
+            for x in block["proof"] + block["rerun"]:
+                assert not re.sub(TEMPLATE_COMMAND, "", x["command"]).count("<"), (tpl.parent.name, x["command"])
+            assert all(TEMPLATE_OUTPUT.fullmatch(x["output"]) for x in block["proof"]), tpl.parent.name
             assert d(small, [], ok, gates, cfg, stages={**verified, "build": {"verification": block}}) == "human", tpl.parent.name
     assert found == 6, found
     real = {**vp, "proof": [{"claim": "c", "command": "grep -n 'Vec<String>' src/lib.rs", "output": "3: let v: Vec<String> = x;"},
                             {"claim": "c", "command": "python3 t.py", "output": 'File "<string>", line 1\n<html></html>'}],
             "rerun": [{"command": "grep -n 'Vec<String>' src/lib.rs", "matches": True}, {"command": "python3 t.py", "matches": True}]}
     assert d(small, [], ok, gates, cfg, stages={**verified, "build": {"verification": real}}) == "auto"
+    tags = {**vp, "proof": [{"claim": "c", "command": "grep -c '<title>' index.html", "output": "<title>"}],
+            "rerun": [{"command": "grep -c '<title>' index.html", "matches": True}]}
+    assert d(small, [], ok, gates, cfg, stages={**verified, "build": {"verification": tags}}) == "auto"
     spiked = {**low, "spikes": [{"class": "read_only"}]}
     assert d(small, [], ok, gates, cfg, scope=spiked) == "human"
     assert d(small, [], ok, gates, cfg, scope=spiked, stages={**verified, "spike": {"verification": vp}}) == "auto"
