@@ -11,8 +11,8 @@ from pathlib import Path
 
 HOME = str(Path.home())
 PATH_RE = re.compile(r"""(?:~|\$HOME|/Users/[^/\s'"`]+|/home/[^/\s'"`]+|/private/tmp|/tmp|/opt|/var/folders|/etc)(?:/[^\s'"`;|&)<>,]*)?""")
-WRITE_CMDS = re.compile(r"""(?<![\w./~-])(?:(?:~|\$HOME|\.{1,2})?(?:/[\w.-]+)*/s?bin/)?
-    (?:mkdir|cp|mv|ln|tee|touch|install|git(?:\s+-[Cc]\s+\S+|\s+--\S+)*\s+(?:clone|worktree\s+add|bundle\s+create))(?![\w./-])""", re.X)
+_CMD = r"(?:mkdir|cp|mv|ln|tee|touch|install|git(?:\s+-[Cc]\s+\S+|\s+--\S+)*\s+(?:clone|worktree\s+add|bundle\s+create))(?![\w./-])"
+WRITE_CMDS = re.compile(rf"(?<![\w./~-]){_CMD}|(?:^\s*|[(`{{]\s*|\b(?:sudo|exec|command|env|time|nohup|xargs|do|then|else)\s+)[\w.~$/-]*/{_CMD}")
 QUOTED = re.compile(r"'[^'\n]*'|\"(?:\\.|[^\"\\\n])*\"")
 
 
@@ -46,9 +46,11 @@ def paths_from_bash(cmd):
     for m in re.finditer(r">>?\s*([~/$][^\s;&|)]*)", cmd):          # redirections
         written.add(expand(m.group(1), env))
     masked = QUOTED.sub(lambda m: re.sub(r"[&|;]", "_", m.group(0)), cmd)
-    for seg in re.split(r"&&|\|\||\|&|[|&;\n]", masked):
+    start = 0
+    for m in [*re.finditer(r"&&|\|\||\|&|[|&;\n]", masked), None]:
+        seg, start = cmd[start:m.start() if m else len(cmd)], m.end() if m else len(cmd)
         if WRITE_CMDS.search(seg):
-            toks = [t for t in re.findall(r"""[~/$][^\s'"`;|&)<>]*""", seg)]
+            toks = re.findall(r"""[~/$][^\s'"`)<>]*""", seg)
             if toks:
                 written.add(expand(toks[-1], env))                      # last path arg = destination
     for m in PATH_RE.finditer(cmd):
@@ -208,8 +210,14 @@ def selftest():
                 "cp $(ls a) /tmp/w", 'cp "a & b" /tmp/w', "cp 'a|b' /tmp/w", 'git commit -m "x | y" && cp "p&q" /tmp/w',
                 "# don't\ncp a /tmp/w && cat /tmp/r\n# it's", 'cp "a;b" /tmp/w', "../bin/cp a /tmp/w"):
         assert dict(paths_from_bash(cmd))["/tmp/w"] is True, cmd
-    for cmd in ("~/x/install.sh /tmp/w", "ls ~/x/cp-tool /tmp/w", "ls --install /tmp/w", "cat ~/cp/a /tmp/w"):
+    for cmd in ("bin/cp a /tmp/w", "./tools/cp a /tmp/w", "/opt/x/cp a /tmp/w", "sudo ./tools/mv a /tmp/w", "(tools/ln a /tmp/w)"):
+        assert dict(paths_from_bash(cmd))["/tmp/w"] is True, cmd
+    assert dict(paths_from_bash('cp a "/tmp/w;x"'))["/tmp/w;x"] is True
+    for cmd in ("~/x/install.sh /tmp/w", "ls ~/x/cp-tool /tmp/w", "ls --install /tmp/w", "cat ~/cp/a /tmp/w", "cat ../cp /tmp/w"):
         assert dict(paths_from_bash(cmd))["/tmp/w"] is False, cmd
+    for a in (["--scratchpad"], ["--scratchpad", "--json"]):
+        r = subprocess.run([sys.executable, __file__, "x", *a], capture_output=True, text=True)
+        assert "--scratchpad needs a directory" in r.stderr, a
     assert zone("/tmp/x/scratch/a", "/tmp/x/scratch") == "scratchpad"
     assert tier("x", "/r", {"/r"}) == "employer"
     assert tier("git@host:team/x.git", "/s", set()) == "personal"
@@ -230,7 +238,7 @@ if __name__ == "__main__":
     args, scratch = sys.argv[1:], None
     if "--scratchpad" in args:
         i = args.index("--scratchpad")
-        if i + 1 == len(args):
+        if i + 1 == len(args) or args[i + 1].startswith("--"):
             sys.exit("--scratchpad needs a directory")
         scratch = os.path.normpath(os.path.expanduser(args[i + 1]))
         del args[i:i + 2]
