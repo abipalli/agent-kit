@@ -9,18 +9,23 @@ set, only runs those keys created count).
 
 Repo config: .feature-pipeline.json at the root of the repo's main checkout; optional (see load_config).
 
-  feature-pipeline.py new REPO_DIR TITLE [REQUEST] [--from RUN_ID] [--stop-after STAGE] [--route STATE]
+  feature-pipeline.py new REPO_DIR TITLE [REQUEST] [--from RUN_ID] [--stop-after STAGE] [--route STATE] [--meta JSON]
                                      create a job for the repo containing REPO_DIR, print its run_id;
                                      --from links the task or investigation run it came from;
                                      --stop-after STAGE refuses `step.started` for later stages
                                      (scope also allows spike)
                                      --route STATE opens a direct, backlogged or dropped task;
                                      --escalate (with --from REF) marks the run as escalated from direct work
+                                     --meta JSON merges an object into the run's metadata (reserved keys are refused)
   feature-pipeline.py route RUN_ID STATE [REASON]  change the run's route (pipelined|direct|backlogged|dropped), log route.changed
-  feature-pipeline.py list [STATUS[,STATUS]]       list jobs (pending,running,paused,completed,failed)
+  feature-pipeline.py list [STATUS[,STATUS]] [--json] [--limit N]
+                                     list jobs (pending,running,paused,completed,failed); --json prints one array of runs;
+                                     --limit defaults to 100
   feature-pipeline.py show RUN_ID                  run, metadata, events, messages
   feature-pipeline.py config REPO_DIR              the repo's effective config (defaults when it has no file)
   feature-pipeline.py step RUN_ID STAGE EVENT [JSON]   append event, merge {stage, **JSON} into metadata
+  feature-pipeline.py meta RUN_ID JSON             merge an object into metadata: no event, stage or status change
+                                     (reserved keys are refused: see RESERVED)
   feature-pipeline.py note RUN_ID ROLE TEXT        append a message (review comments, questions, answers)
   feature-pipeline.py gates RUN_ID                 run the repo's gate commands in the job worktree, record results
   feature-pipeline.py approve RUN_ID               apply the repo policy to the job worktree, record approve.decided
@@ -37,6 +42,7 @@ import fcntl
 import getpass
 import hashlib
 import json
+import math
 import os
 import re
 import subprocess
@@ -190,9 +196,14 @@ def api(method, path, body=None):
         sys.exit(f"{method} {path}: {e.code} {e.read().decode()[:500]}")
 
 
+def as_object(value):
+    """LiteLLM may return metadata or input as a JSON string."""
+    value = value or {}
+    return json.loads(value) if isinstance(value, str) else value
+
+
 def run_meta(run_id):
-    meta = api("GET", f"/v1/workflows/runs/{run_id}").get("metadata") or {}
-    return json.loads(meta) if isinstance(meta, str) else meta
+    return as_object(api("GET", f"/v1/workflows/runs/{run_id}").get("metadata"))
 
 
 def job(run_id):
@@ -203,6 +214,9 @@ def job(run_id):
 
 
 STAGES = ["intake", "scope", "spike", "build", "review", "approve"]
+# Keys the pipeline and the merge guard read; meta and new --meta refuse them.
+RESERVED = set(STAGES) | {"stage", "title", "repo", "route", "from", "stop_after", "operator_decision", "approval",
+                          "pr", "worktree", "gates", "lane", "branch"}
 # Task routing (work-evaluation): a run is pipelined, or was moved off the pipeline. Allowed moves by current route.
 ROUTES = {"pipelined": {"direct", "backlogged", "dropped"},          # direct = demote
           "direct": {"pipelined"},                                   # escalate
@@ -232,6 +246,68 @@ def step(run_id, stage, event, data=None):
     # The file store merges metadata under its lock; LiteLLM replaces it, so send the whole object.
     api("PATCH", f"/v1/workflows/runs/{run_id}",
         {"metadata": patch if use_file_store() else {**run_meta(run_id), **patch}})
+
+
+def parse_meta(text, what):
+    """A JSON object of annotation keys; reserved keys, non-finite numbers and non-objects are refused."""
+    nonfinite = lambda c: sys.exit(f"{what}: {c} is not a finite number")
+    finite = lambda n: float(n) if math.isfinite(float(n)) else nonfinite(n)
+    try:
+        obj = json.loads(text, parse_constant=nonfinite, parse_float=finite)
+    except ValueError:
+        sys.exit(f"{what}: not valid JSON")
+    if not isinstance(obj, dict):
+        sys.exit(f"{what}: must be a JSON object")
+    if bad := sorted(obj.keys() & RESERVED):
+        sys.exit(f"{what}: reserved keys {', '.join(bad)}")
+    return obj
+
+
+def set_meta(run_id, obj):
+    """Merge obj into metadata with no event, stage or status change."""
+    api("PATCH", f"/v1/workflows/runs/{run_id}",
+        {"metadata": obj if use_file_store() else {**run_meta(run_id), **obj}})
+
+
+def parse_list(args):
+    """(status, limit, as_json) from `[status] [--json] [--limit N]` in any order."""
+    status, limit, as_json = None, 100, False
+    flags = iter(args)
+    for a in flags:
+        if a == "--json":
+            as_json = True
+        elif a == "--limit":
+            n = next(flags, "")
+            try:
+                limit = int(n) if n.isascii() and n.isdigit() else 0
+            except ValueError:  # a digit string past Python's int conversion limit
+                limit = 0
+            if limit < 1:
+                sys.exit("--limit must be a positive integer")
+        elif a.startswith("--") or status is not None:
+            sys.exit(f"list: unexpected {a!r}")
+        else:
+            status = a
+    return status, limit, as_json
+
+
+def list_runs(args):
+    status, limit, as_json = parse_list(args)
+    q = {"workflow_type": TYPE, "limit": limit, **({"status": status} if status else {})}
+    rows = []
+    for r in api("GET", "/v1/workflows/runs?" + urllib.parse.urlencode(q))["runs"]:
+        m = as_object(r.get("metadata"))
+        if as_json:
+            rows.append({"run_id": r["run_id"], "status": r["status"], "created_at": r.get("created_at"),
+                         "updated_at": r.get("updated_at"), "input": as_object(r.get("input")), "metadata": m})
+            try:
+                json.dumps(rows[-1], allow_nan=False)
+            except ValueError:
+                sys.exit(f"error: run {r['run_id']} holds a non-finite number, so it can't be listed as JSON")
+        else:
+            print(f"{r['run_id']}\t{r['status']}\t{os.path.basename(m.get('repo') or '-')}\t{m.get('stage', '?')}\t{m.get('route', '-')}\t{m.get('title', '')}")
+    if as_json:
+        print(json.dumps(rows, indent=2, allow_nan=False))
 
 
 def decide(numstat, removed, review, gates, cfg, dirty=False, scope=None):
@@ -379,8 +455,7 @@ def guard(hook):
     for r in runs:
         if r.get("created_by") == own or (trusted and r.get("created_by") not in trusted):
             continue
-        meta = r.get("metadata") or {}
-        meta = json.loads(meta) if isinstance(meta, str) else meta
+        meta = as_object(r.get("metadata"))
         url = str(meta.get("pr") or "").rstrip("/")
         wt = meta.get("worktree")
         if (pr and url and (url == pr or url.endswith((f"/pull/{pr}", f"/-/merge_requests/{pr}")))) or (not pr and wt and os.path.realpath(wt) == cwd):
@@ -485,6 +560,7 @@ def selftest_file_store():
     """Round-trip a run through the file store in a temp dir: create, pause, resume, finish, list."""
     global STORE_DIR
     saved = STORE_DIR
+    os.environ["FP_STORE"] = "file"  # route() goes through api(): never reach a configured ledger
     with tempfile.TemporaryDirectory() as STORE_DIR:
         f = file_api
         rid = f("POST", "/v1/workflows/runs", {"workflow_type": "t", "metadata": {"stage": "intake"}})["run_id"]
@@ -530,6 +606,12 @@ def main(argv):
         if "--from" in args:
             i = args.index("--from")
             source, args = args[i + 1], args[:i] + args[i + 2:]
+        extra = {}
+        if "--meta" in args:
+            i = args.index("--meta")
+            if i + 1 >= len(args):
+                sys.exit("usage: feature-pipeline.py new REPO_DIR TITLE [REQUEST] ... --meta JSON")
+            extra, args = parse_meta(args[i + 1], "--meta"), args[:i] + args[i + 2:]
         escalate = "--escalate" in args
         args = [a for a in args if a != "--escalate"]
         assert not escalate or source, "--escalate needs --from"
@@ -553,7 +635,7 @@ def main(argv):
                 repo = repo_root(args[0])
             except SystemExit:
                 repo = None
-        meta = {"stage": "intake", "title": title, "repo": repo, **({"from": source} if source else {}),
+        meta = {**extra, "stage": "intake", "title": title, "repo": repo, **({"from": source} if source else {}),
                 "route": to, **({"stop_after": stop} if stop else {})}
         run = api("POST", "/v1/workflows/runs", {"workflow_type": TYPE, "input": {"title": title, "request": request},
                                                   "metadata": meta})
@@ -568,11 +650,11 @@ def main(argv):
     elif cmd == "route":
         route(args[0], args[1], " ".join(args[2:]))
     elif cmd == "list":
-        q = {"workflow_type": TYPE, "limit": 100, **({"status": args[0]} if args else {})}
-        for r in api("GET", "/v1/workflows/runs?" + urllib.parse.urlencode(q))["runs"]:
-            m = r.get("metadata") or {}
-            m = json.loads(m) if isinstance(m, str) else m
-            print(f"{r['run_id']}\t{r['status']}\t{os.path.basename(m.get('repo') or '-')}\t{m.get('stage', '?')}\t{m.get('route', '-')}\t{m.get('title', '')}")
+        list_runs(args)
+    elif cmd == "meta":
+        if len(args) != 2:
+            sys.exit("usage: feature-pipeline.py meta RUN_ID JSON")
+        set_meta(args[0], parse_meta(args[1], "meta"))
     elif cmd == "config":
         print(json.dumps(load_config(repo_root(args[0])), indent=2))
     elif cmd == "show":
