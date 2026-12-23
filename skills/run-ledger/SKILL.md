@@ -104,6 +104,9 @@ Event names drive the run's status. Any other name is logged without changing it
 
 Add your own keys with `fp meta`; record a stage with `fp step`, which rewrites `metadata.stage`. Reserved keys: see Stage records.
 
+`product-pipeline` reads `metadata.ticket` (`project`, `iid`, `url`) and `metadata.product`, set with `fp new --meta` or
+`fp meta`; `merged` comes from the run's output, not metadata.
+
 A paused run is the human inbox. A UI that mirrors runs can show it as a decision. Writing the answer back is two steps: append
 `hook.received`, and set `metadata.operator_decision` to
 `{decision, note, via, at}`. A conductor resuming a paused run reads that field

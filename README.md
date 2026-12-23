@@ -97,7 +97,8 @@ feature-pipeline
 
 The `scoper` runs the read-only modes and returns a triage record; registering tickets needs tracker
 write access, so a conductor or a person applies it. Automation takes tickets that are `do`, have a
-milestone and have no open dependencies, by priority.
+milestone and have no open dependencies, by priority; `product-pipeline` also needs an owner-set kind
+label, no `needs-owner` or `hold` label and no blocking run.
 
 ### Running a company
 
