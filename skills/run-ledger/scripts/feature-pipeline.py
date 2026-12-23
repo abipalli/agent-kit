@@ -48,7 +48,20 @@ import urllib.parse
 import urllib.request
 import uuid
 
-BASE = os.environ.get("FP_LITELLM_URL", "http://127.0.0.1:4000")
+def _base_url():
+    """FP_LITELLM_URL, else the first line of ~/.config/feature-pipeline/url (for agents started without a shell
+    profile, e.g. by Orca), else http://127.0.0.1:4000."""
+    if os.environ.get("FP_LITELLM_URL"):
+        return os.environ["FP_LITELLM_URL"]
+    path = os.path.expanduser("~/.config/feature-pipeline/url")
+    if os.path.exists(path):
+        line = open(path).read().split("\n")[0].strip()
+        if line:
+            return line
+    return "http://127.0.0.1:4000"
+
+
+BASE = _base_url()
 TYPE = os.environ.get("FP_WORKFLOW_TYPE", "feature-delivery")
 KEY_FILE = os.path.expanduser("~/.config/feature-pipeline/key")
 CONFIG = ".feature-pipeline.json"
