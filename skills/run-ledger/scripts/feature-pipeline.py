@@ -39,6 +39,7 @@ import hashlib
 import json
 import os
 import re
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -183,8 +184,14 @@ def api(method, path, body=None):
         data=None if body is None else json.dumps(body).encode(),
         headers={"Authorization": "Bearer " + key, "Content-Type": "application/json"},
     )
+    # FP_CA_FILE trusts an extra CA (a private gateway) for the ledger only, on top of the system store,
+    # unlike SSL_CERT_FILE, which would replace the system store for every TLS call in the shell.
+    ctx = None
+    if os.environ.get("FP_CA_FILE"):
+        ctx = ssl.create_default_context()
+        ctx.load_verify_locations(os.path.expanduser(os.environ["FP_CA_FILE"]))
     try:
-        with urllib.request.urlopen(req, timeout=30) as r:
+        with urllib.request.urlopen(req, timeout=30, context=ctx) as r:
             return json.load(r)
     except urllib.error.HTTPError as e:
         sys.exit(f"{method} {path}: {e.code} {e.read().decode()[:500]}")

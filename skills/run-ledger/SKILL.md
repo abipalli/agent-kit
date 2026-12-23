@@ -75,7 +75,8 @@ Nothing by default: with no LiteLLM key configured, runs are JSON files under
 use LiteLLM instead (`FP_STORE=litellm` forces it):
 
 - A LiteLLM proxy (v1.81 or later) with workflow runs. Set `FP_LITELLM_URL`;
-  the default is `http://127.0.0.1:4000`.
+  the default is `http://127.0.0.1:4000`. For a gateway behind a private CA, set `FP_CA_FILE` to the CA's
+  PEM; it is trusted for ledger calls only, on top of the system store.
 - A virtual key in `FP_LITELLM_KEY` or `~/.config/feature-pipeline/key`. The key
   only needs the workflow-run routes. LiteLLM shows a run only to the key that
   created it, unless the key belongs to an admin user, so a UI that should see
