@@ -3,8 +3,9 @@ import { homedir } from "node:os";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 // Registers every model a LiteLLM proxy exposes as the `litellm` provider.
-// Needs LITELLM_BASE_URL (e.g. https://llm.example.com/v1) and a key: the file in LITELLM_KEY_FILE
-// (default ~/.config/litellm/pi-laptop.key, one key per client) if it exists, else LITELLM_API_KEY.
+// Base URL: LITELLM_BASE_URL, else the first line of ~/.config/litellm/base-url (e.g. https://llm.example.com/v1).
+// Key: the file in LITELLM_KEY_FILE, else ~/.config/litellm/pi.key or ~/.config/litellm/pi-laptop.key (one key per
+// client), else LITELLM_API_KEY. The files matter when pi is launched without a shell profile (e.g. by Orca).
 // For a private CA, start pi with NODE_EXTRA_CA_CERTS set.
 const DEFAULT_CONTEXT = 128_000;
 const DEFAULT_MAX_OUT = 16_384;
@@ -20,31 +21,46 @@ type ModelInfo = {
 	};
 };
 
+const expand = (p: string) => p.replace(/^~(?=\/)/, homedir());
+
 function keySource(): { value?: string; config: string } {
-	const file = (process.env.LITELLM_KEY_FILE || "~/.config/litellm/pi-laptop.key").replace(/^~(?=\/)/, homedir());
-	if (existsSync(file)) return { value: readFileSync(file, "utf8").trim(), config: `!cat ${file}` };
+	const candidates = process.env.LITELLM_KEY_FILE
+		? [process.env.LITELLM_KEY_FILE]
+		: ["~/.config/litellm/pi.key", "~/.config/litellm/pi-laptop.key"];
+	for (const c of candidates) {
+		const file = expand(c);
+		if (existsSync(file)) return { value: readFileSync(file, "utf8").trim(), config: `!cat ${file}` };
+	}
 	return { value: process.env.LITELLM_API_KEY, config: "$LITELLM_API_KEY" };
 }
 
+function baseUrl(): string | undefined {
+	const env = process.env.LITELLM_BASE_URL;
+	if (env) return env.replace(/\/$/, "");
+	const file = expand("~/.config/litellm/base-url");
+	if (existsSync(file)) return readFileSync(file, "utf8").split("\n")[0].trim().replace(/\/$/, "") || undefined;
+	return undefined;
+}
+
 export default async function (pi: ExtensionAPI) {
-	const baseUrl = process.env.LITELLM_BASE_URL?.replace(/\/$/, "");
+	const url = baseUrl();
 	const key = keySource();
 	const apiKey = key.value;
-	if (!baseUrl || !apiKey) return;
+	if (!url || !apiKey) return;
 
 	let entries: ModelInfo[];
 	try {
-		const res = await fetch(`${baseUrl}/model/info`, {
+		const res = await fetch(`${url}/model/info`, {
 			headers: { Authorization: `Bearer ${apiKey}` },
 			signal: AbortSignal.timeout(5000),
 		});
 		if (!res.ok) {
-			console.warn(`[litellm-models] ${baseUrl}/model/info returned ${res.status}`);
+			console.warn(`[litellm-models] ${url}/model/info returned ${res.status}`);
 			return;
 		}
 		entries = ((await res.json()) as { data?: ModelInfo[] }).data ?? [];
 	} catch (err) {
-		console.warn(`[litellm-models] could not reach ${baseUrl}: ${err instanceof Error ? err.message : err}`);
+		console.warn(`[litellm-models] could not reach ${url}: ${err instanceof Error ? err.message : err}`);
 		return;
 	}
 
@@ -57,7 +73,7 @@ export default async function (pi: ExtensionAPI) {
 	if (byName.size === 0) return;
 
 	pi.registerProvider("litellm", {
-		baseUrl,
+		baseUrl: url,
 		api: "openai-completions",
 		apiKey: key.config,
 		models: [...byName.values()]
