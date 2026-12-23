@@ -1,7 +1,10 @@
-import type { ExtensionAPI } from "@mariozechner/pi-coding-agent";
+import { existsSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 // Registers every model a LiteLLM proxy exposes as the `litellm` provider.
-// Needs LITELLM_BASE_URL (e.g. https://llm.example.com/v1) and LITELLM_API_KEY.
+// Needs LITELLM_BASE_URL (e.g. https://llm.example.com/v1) and a key: the file in LITELLM_KEY_FILE
+// (default ~/.config/litellm/pi-laptop.key, one key per client) if it exists, else LITELLM_API_KEY.
 // For a private CA, start pi with NODE_EXTRA_CA_CERTS set.
 const DEFAULT_CONTEXT = 128_000;
 const DEFAULT_MAX_OUT = 16_384;
@@ -17,9 +20,16 @@ type ModelInfo = {
 	};
 };
 
+function keySource(): { value?: string; config: string } {
+	const file = (process.env.LITELLM_KEY_FILE || "~/.config/litellm/pi-laptop.key").replace(/^~(?=\/)/, homedir());
+	if (existsSync(file)) return { value: readFileSync(file, "utf8").trim(), config: `!cat ${file}` };
+	return { value: process.env.LITELLM_API_KEY, config: "$LITELLM_API_KEY" };
+}
+
 export default async function (pi: ExtensionAPI) {
 	const baseUrl = process.env.LITELLM_BASE_URL?.replace(/\/$/, "");
-	const apiKey = process.env.LITELLM_API_KEY;
+	const key = keySource();
+	const apiKey = key.value;
 	if (!baseUrl || !apiKey) return;
 
 	let entries: ModelInfo[];
@@ -49,7 +59,7 @@ export default async function (pi: ExtensionAPI) {
 	pi.registerProvider("litellm", {
 		baseUrl,
 		api: "openai-completions",
-		apiKey: "$LITELLM_API_KEY",
+		apiKey: key.config,
 		models: [...byName.values()]
 			.sort((a, b) => a.model_name.localeCompare(b.model_name))
 			.map(({ model_name: id, model_info: mi = {} }) => ({
