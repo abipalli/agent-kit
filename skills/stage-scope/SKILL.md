@@ -108,6 +108,18 @@ understood yet, so the verdict is `need_more_information`.
 
 A rerun of scope after the spike stage cannot return `spike`.
 
+## Verify
+
+The scoper returns a proof list: each factual claim with the command it ran and its real output. Before
+`step.completed`, the conductor:
+
+- re-runs every command in the proof list and compares the output;
+- sends repo-wide facts through `scripts/repo-inventory.py check inventory.json proposals.json` (exit 1 on a mismatch);
+- opens each `where` `file:line`.
+
+It records the result in `verification` (`verifier: rerun`). One mismatch means `verified: false`, and the scoper
+reruns the stage.
+
 ## Record
 
 ```json
@@ -126,6 +138,10 @@ A rerun of scope after the spike stage cannot return `spike`.
      "why_not_cheaper": "", "timebox_minutes": 30,
      "pass_signal": "", "fail_signal": "", "if_pass": "", "if_fail": ""}
   ],
+  "verification": {"verifier": "rerun",
+    "proof": [{"claim": "the file exists", "command": "git -C <checkout> ls-files <path>", "output": "<worker-pasted, trimmed>"}],
+    "rerun": [{"command": "git -C <checkout> ls-files <path>", "exit": 0, "matches": true, "note": ""}],
+    "rerun_by": "conductor", "verified": true},
   "rescope_delta": "",
   "deferred_remainder": [],
   "blocked_by": "",

@@ -38,6 +38,7 @@ import getpass
 import hashlib
 import json
 import os
+import pathlib
 import re
 import subprocess
 import sys
@@ -203,6 +204,7 @@ def job(run_id):
 
 
 STAGES = ["intake", "scope", "spike", "build", "review", "approve"]
+VERIFIED_STAGES = ("intake", "scope", "build", "review")
 # Task routing (work-evaluation): a run is pipelined, or was moved off the pipeline. Allowed moves by current route.
 ROUTES = {"pipelined": {"direct", "backlogged", "dropped"},          # direct = demote
           "direct": {"pipelined"},                                   # escalate
@@ -234,9 +236,35 @@ def step(run_id, stage, event, data=None):
         {"metadata": patch if use_file_store() else {**run_meta(run_id), **patch}})
 
 
-def decide(numstat, removed, review, gates, cfg, dirty=False, scope=None):
+# The placeholders the stage-*/SKILL.md verification templates contain; selftest checks the list covers them all.
+TEMPLATE_COMMAND = re.compile(r"<(?:checkout|base|path|task check command|spike pass_signal command|review worktree|quoted evidence)>")
+TEMPLATE_OUTPUT = re.compile(r"<(?:worker-pasted, trimmed|approve\.decided event)>")
+
+
+def conductor_verified(record):
+    """True only for a verification block the conductor re-ran: real commands (no stage-template <placeholder>),
+    proof output that is not a bare <placeholder>, every proof command re-run, every rerun matched."""
+    v = (record or {}).get("verification") if isinstance(record, dict) else None
+    if not isinstance(v, dict) or v.get("verified") is not True or v.get("rerun_by") != "conductor":
+        return False
+
+    def commands(xs, output=False):
+        if not (isinstance(xs, list) and xs and all(isinstance(x, dict) and isinstance(x.get("command"), str) and x["command"].strip() for x in xs)):
+            return None
+        if any(TEMPLATE_COMMAND.search(x["command"]) for x in xs):
+            return None
+        if output and any(TEMPLATE_OUTPUT.search(str(x.get("output", ""))) for x in xs):
+            return None
+        return {x["command"].strip() for x in xs}
+
+    proof, rerun = commands(v.get("proof"), output=True), commands(v.get("rerun"))
+    return bool(proof and rerun and proof <= rerun and all(x.get("matches") is True for x in v["rerun"]))
+
+
+def decide(numstat, removed, review, gates, cfg, dirty=False, scope=None, stages=None):
     """numstat: [(added, deleted, path)] with None for binary; removed: '-' diff lines;
-    scope: the scope stage record (risk, sensitive_areas, verdict, spikes)."""
+    scope: the scope stage record (risk, sensitive_areas, verdict, spikes);
+    stages: the stage records present, or None to skip the verification check."""
     pol = cfg.get("policy", {})
     max_lines, max_files, max_rounds = pol.get("max_lines", 300), pol.get("max_files", 10), pol.get("max_rounds", 3)
     why = []
@@ -249,6 +277,10 @@ def decide(numstat, removed, review, gates, cfg, dirty=False, scope=None):
         why.append("rescoped: a human confirms the smaller slice")
     if any(s.get("class") == "side_effects" for s in scope.get("spikes", [])):
         why.append("a spike had side effects")
+    if stages is not None:
+        for sid in (*VERIFIED_STAGES, *(["spike"] if "spike" in stages or scope.get("spikes") else [])):
+            if not conductor_verified(stages.get(sid)):
+                why.append(f"stage {sid}: no conductor-verified proof")
     paths = [p for _, _, p in numstat]
     if not paths:
         why.append("empty diff")
@@ -329,7 +361,8 @@ def approve(run_id):
     removed = [l for l in git(wt, "diff", "-U0", f"{base}...HEAD").splitlines()
                if l.startswith("-") and not l.startswith("---")]
     result = decide(numstat, removed, meta.get("review", {}), meta.get("gates", {}), cfg,
-                    dirty=bool(git(wt, "status", "--porcelain").strip()), scope=meta.get("scope"))
+                    dirty=bool(git(wt, "status", "--porcelain").strip()), scope=meta.get("scope"),
+                    stages={k: meta[k] for k in (*VERIFIED_STAGES, "spike") if k in meta})
     step(run_id, "approve", "approve.decided", {"approval": result})
     return result
 
@@ -403,7 +436,10 @@ def selftest(repos):
     gates = {"check": "pass", "test": "pass", "commits": "pass"}
     small = [(10, 2, "src/ics.rs")]
     low = {"risk": "low", "verdict": "proceed", "sensitive_areas": [], "spikes": []}
-    d = lambda *a, **k: decide(*a, **{"scope": low, **k})["decision"]
+    vp = {"verifier": "rerun", "proof": [{"claim": "c", "command": "true", "output": "ok"}],
+          "rerun": [{"command": "true", "exit": 0, "matches": True, "note": ""}], "rerun_by": "conductor", "verified": True}
+    verified = {k: {"verification": vp} for k in VERIFIED_STAGES}
+    d = lambda *a, **k: decide(*a, **{"scope": low, "stages": verified, **k})["decision"]
     assert d(small, [], ok, gates, cfg) == "auto"
     with tempfile.TemporaryDirectory() as t:
         git(t, "init", "-q", "-b", "trunk"); git(t, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x")
@@ -435,6 +471,64 @@ def selftest(repos):
     assert d(small, ['-    const K: &str = "event_name";'], ok, gates, cfg) == "human"
     assert d(small, ["-    let event_names = 1;"], ok, gates, cfg) == "auto"
     assert d(small, [], ok, gates, cfg, scope={}) == "human"
+    assert d(small, [], ok, gates, cfg, stages=None) == "auto"
+    for gone in VERIFIED_STAGES:
+        assert d(small, [], ok, gates, cfg, stages={k: v for k, v in verified.items() if k != gone}) == "human", gone
+    bad_blocks = {
+        "bare verified": {"verified": True},
+        "verified false": {**vp, "verified": False},
+        "empty proof": {**vp, "proof": []},
+        "proof without command": {**vp, "proof": [{"claim": "c", "output": "ok"}]},
+        "empty rerun": {**vp, "rerun": []},
+        "rerun mismatch": {**vp, "rerun": [{"command": "true", "exit": 1, "matches": False}]},
+        "rerun without command": {**vp, "rerun": [{"matches": True}]},
+        "rerun_by builder": {**vp, "rerun_by": "builder"},
+        "no rerun_by": {k: v for k, v in vp.items() if k != "rerun_by"},
+        "null": None,
+        "list": [vp],
+        "string": "verified",
+        "rerun misses proof": {**vp, "proof": [{"claim": "c", "command": "cargo test", "output": "ok"}]},
+        "blank command": {**vp, "proof": [{"claim": "c", "command": "  ", "output": "ok"}],
+                          "rerun": [{"command": "  ", "matches": True}]},
+        "placeholder command": {**vp, "proof": [{"claim": "c", "command": "<task check command>", "output": "ok"}],
+                                "rerun": [{"command": "<task check command>", "matches": True}]},
+        "placeholder output": {**vp, "proof": [{"claim": "c", "command": "true", "output": "<worker-pasted, trimmed>"}]},
+    }
+    for label, block in bad_blocks.items():
+        for sid in ("build", "spike"):
+            assert d(small, [], ok, gates, cfg, stages={**verified, sid: {"verification": block}}) == "human", (label, sid)
+    templates = pathlib.Path(__file__).resolve().parents[2].glob("stage-*/SKILL.md")
+    found = 0
+    for tpl in sorted(templates):
+        text = tpl.read_text()
+        if '"verification": {' in text:
+            i = text.index('"verification": {') + len('"verification": ')
+            depth = 0
+            for j, ch in enumerate(text[i:], i):
+                depth += (ch == "{") - (ch == "}")
+                if not depth:
+                    break
+            block, found = json.loads(text[i:j + 1]), found + 1
+            for x in block["proof"] + block["rerun"]:
+                assert not re.sub(TEMPLATE_COMMAND, "", x["command"]).count("<"), (tpl.parent.name, x["command"])
+            assert all(TEMPLATE_OUTPUT.fullmatch(x["output"]) for x in block["proof"]), tpl.parent.name
+            assert d(small, [], ok, gates, cfg, stages={**verified, "build": {"verification": block}}) == "human", tpl.parent.name
+    assert found == 6, found
+    real = {**vp, "proof": [{"claim": "c", "command": "grep -n 'Vec<String>' src/lib.rs", "output": "3: let v: Vec<String> = x;"},
+                            {"claim": "c", "command": "python3 t.py", "output": 'File "<string>", line 1\n<html></html>'}],
+            "rerun": [{"command": "grep -n 'Vec<String>' src/lib.rs", "matches": True}, {"command": "python3 t.py", "matches": True}]}
+    assert d(small, [], ok, gates, cfg, stages={**verified, "build": {"verification": real}}) == "auto"
+    tags = {**vp, "proof": [{"claim": "c", "command": "grep -c '<title>' index.html", "output": "<title>"}],
+            "rerun": [{"command": "grep -c '<title>' index.html", "matches": True}]}
+    assert d(small, [], ok, gates, cfg, stages={**verified, "build": {"verification": tags}}) == "auto"
+    spiked = {**low, "spikes": [{"class": "read_only"}]}
+    assert d(small, [], ok, gates, cfg, scope=spiked) == "human"
+    assert d(small, [], ok, gates, cfg, scope=spiked, stages={**verified, "spike": {"verification": vp}}) == "auto"
+    assert d(small, [], ok, gates, cfg, stages={**verified, "review": {"status": "ok"}}) == "human"
+    assert d(small, [], ok, gates, cfg, stages={**verified, "review": None}) == "human"
+    assert d(small, [], ok, gates, cfg, stages={**verified, "spike": {"verification": vp}}) == "auto"
+    assert d(small, [], ok, gates, cfg, stages={**verified, "spike": {"status": "ok"}}) == "human"
+    assert d(small, [], ok, gates, cfg, stages={}) == "human"
     assert d(small, [], ok, gates, cfg, scope={**low, "risk": "medium"}) == "human"
     assert d(small, [], ok, gates, cfg, scope={**low, "sensitive_areas": ["auth"]}) == "human"
     assert d(small, [], ok, gates, cfg, scope={**low, "verdict": "rescoped"}) == "human"

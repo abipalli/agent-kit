@@ -17,7 +17,7 @@ pattern to copy and the success check.
   fail, and you report the failing line as `red`. A test that passes before your
   change proves nothing.
 - Run the success check, plus the repo's lint and format for what you touched.
-  Report the exact commands and their results.
+  Report the exact commands and paste their real output; the conductor re-runs the check.
 - If the same check fails twice, write down the root cause and its evidence before
   trying again, and change one thing at a time. After 3 failed fixes, stop with
   `blocked`: the task's contract is wrong, not your code.

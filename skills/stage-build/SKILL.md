@@ -65,7 +65,7 @@ For each task whose dependencies are done, dispatch a `builder` with:
   Paste in `~/.agents/rules/code-comments.md` instead when it exists.
 
 Send independent tasks at the same time. Pass the contract, not your history: the
-builder starts with a fresh context on purpose. Use a stronger model only for a
+builder starts with a fresh context on purpose. Use the `reasoning` tier only for a
 task in an area the scope marked `risk: high`.
 
 A builder may stop early. On `needs_context`, answer its question in the same
@@ -93,6 +93,9 @@ failing output goes back to the builder that owns the files; a `commits` failure
 means the builder rewords its own commits (it is the one role allowed to rewrite
 them, and only its own unpushed ones).
 
+Each builder pastes the real output of its red and green runs. The conductor's own re-run of each task's check, and
+`$FP gates RUN_ID`, are the stage's verifier: record both in `verification` (`verifier: gates`) before `step.completed`.
+
 ## Record
 
 ```json
@@ -104,6 +107,10 @@ them, and only its own unpushed ones).
              "status": "done|done_with_concerns|needs_context|blocked",
              "red": "<failing line before the change>",
              "check": "<exact command>", "check_result": "passed|failed"}],
+  "verification": {"verifier": "gates",
+    "proof": [{"claim": "task check is green", "command": "<task check command>", "output": "<worker-pasted, trimmed>"}],
+    "rerun": [{"command": "<task check command>", "exit": 0, "matches": true, "note": ""}],
+    "rerun_by": "conductor", "verified": true},
   "next": "review"}}
 ```
 

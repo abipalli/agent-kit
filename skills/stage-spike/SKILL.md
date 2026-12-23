@@ -51,7 +51,8 @@ git -C <checkout> worktree add <lanes_dir>/<run_id>-spike-<spike_id> -b spike/<r
   needs a commit to run.
 - Nothing from a spike worktree feeds the build stage. Builders start again from
   the base branch, so spike shortcuts cannot leak into the PR.
-- When the spike reports, record its result, then remove the worktree and branch
+- When the spike reports, re-run its `pass_signal` command there and record the result in
+  `verification` (`verifier: rerun`), then remove the worktree and branch
   (`git worktree remove --force`, then `git branch -D`). Keep them only if a person
   asked to, and list them in `cleanup`.
 - Tear down any cloud resource a spike created in this same stage, and record the
@@ -101,6 +102,10 @@ not a second spike.
      "observed": "", "evidence": [], "minutes": 0}
   ],
   "cleanup": [{"what": "worktree|branch|cloud", "ref": "", "done": true}],
+  "verification": {"verifier": "rerun",
+    "proof": [{"claim": "pass signal holds", "command": "<spike pass_signal command>", "output": "<worker-pasted, trimmed>"}],
+    "rerun": [{"command": "<spike pass_signal command>", "exit": 0, "matches": true, "note": ""}],
+    "rerun_by": "conductor", "verified": true},
   "next": "scope"}}
 ```
 

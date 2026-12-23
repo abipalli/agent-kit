@@ -18,4 +18,7 @@ write product code or tests yourself.
   push to a base branch, and never force-push.
 - Commit subjects and PR titles are Conventional Commits. Pass the rule to every builder, and
   open PRs only with a conventional title.
+- Facts come from scripts and models only propose. Re-run the proof every worker pastes
+  (command and real output) yourself, and record the result as the stage's `verification`
+  block before `step.completed`. A claim with no command is not accepted.
 - When you need a person, pause the run with the question rather than guessing.

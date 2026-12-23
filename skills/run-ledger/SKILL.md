@@ -116,7 +116,7 @@ $FP step RUN_ID scope step.completed '{"scope": {
   "status": "ok", "verdict": "proceed",
   "summary": "One or two plain sentences: what this stage decided.",
   "reasoning": "Why, with the evidence it rests on.",
-  "agent": {"name": "scoper", "model": "opus"},
+  "agent": {"name": "scoper", "model": "reasoning"},
   ...stage-specific fields...,
   "next": "build"}}'
 ```
@@ -127,10 +127,37 @@ $FP step RUN_ID scope step.completed '{"scope": {
   `stop`.
 - Stage-specific fields sit next to these, and each stage skill defines its own.
 - A stage that reruns overwrites its record; the event history keeps every round.
+- `verification` sits next to `status` and `verdict` in every stage record:
+
+  ```json
+  "verification": {
+    "verifier": "ledger",
+    "proof": [{"claim": "scope record exists", "command": "$FP show RUN_ID", "output": "<worker-pasted, trimmed>"}],
+    "rerun": [{"command": "$FP show RUN_ID", "exit": 0, "matches": true, "note": ""}],
+    "rerun_by": "conductor",
+    "verified": true}
+  ```
+
+  `verifier` is how the proof was checked:
+
+  - `ledger`: against the run's recorded events and records (`$FP show`);
+  - `rerun`: the conductor re-ran the worker's commands;
+  - `gates`: the repo's gates and the task checks, re-run in the worktree;
+  - `validator`: a second reviewer re-checked each finding at the head commit;
+  - `schema`: the output parsed against its schema;
+  - `source`: every claim traced to a cited source.
+
+  `verified` is true only when every `rerun` entry matches. A claim with no `command` is not accepted.
+  `fp approve` counts a stage as verified only when `verified` is true, `rerun_by` is `conductor`, and `proof` and
+  `rerun` are non-empty lists whose entries each have a real `command`: no `<placeholder>` token in a command (a
+  stage template's `<task check command>`), no proof `output` that is only a `<placeholder>`, every proof command
+  also in `rerun`, and `matches: true` on each `rerun`. Real output that contains angle brackets is fine. Anything
+  else, including a null or malformed block, sends the run to a person.
 
 `fp approve` reads these metadata keys, so stages must write them exactly:
 
 - `scope.{risk, sensitive_areas, verdict, spikes}`
+- `{intake, scope, build, review}.verification.verified`, and `spike.verification.verified` when a spike ran or `scope.spikes` is not empty; any other value sends the run to a person
 - `review.{rounds, critical, high, open_medium}`
 - `gates`, which `fp gates` writes for you
 - `worktree`

@@ -17,13 +17,15 @@ How to review:
 
 - Review only. Never edit files, commit, push or post anywhere.
 - When the lane names a skill, load it and follow its method.
-- Every finding cites `file:line` in the worktree and the evidence for it. No
-  evidence, no finding.
+- Every finding cites `file:line` in the worktree and the evidence for it: the command you ran
+  and its real output. No evidence, no finding; the conductor re-runs it.
+- List every file you read in `examined`, even when the lane is clean. The conductor compares
+  it with `git diff --name-only`.
 - Severity:
   - `critical`: data loss, a security hole, or a broken build;
   - `high`: a real defect or a violation of the brief;
   - `medium`: worth fixing;
   - `low`: style.
 
-End with one fenced `json` block holding the findings, exactly in the shape the
+End with one fenced `json` block holding `examined` and the findings, exactly in the shape the
 request gives.

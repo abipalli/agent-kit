@@ -50,7 +50,7 @@ skill's addendum right after its `SKILL.md`; the addendum adds to the skill and 
 ```yaml
 ---
 name: deep-code-review
-model: opus
+model: reasoning
 effort: xhigh
 description: "What it does, then when to use it: the trigger phrases a user would type."
 metadata:
@@ -110,20 +110,19 @@ that invoked it. The rule:
 The validator checks every `calls` edge. If both ends set a tier, the callee's must
 be at least the caller's:
 
-- model order: `haiku` < `sonnet` < `opus`
+- model order: `fast` < `balanced` < `reasoning`
 - effort order: `low` < `medium` < `high` < `xhigh` < `max`
 
 | Tier | Use for |
 | :--- | :--- |
-| `opus` / `xhigh` | acceptance gates: the review that decides whether code ships |
-| `opus` / `high` | judgement-heavy authoring: re-reviews, skill design |
-| `sonnet` / `medium` | well-specified work or orchestration that delegates its hard parts to stronger callees: `pr`, `feature-pipeline` |
-| `haiku` | subagents doing bounded classification, such as `github-updates`' per-PR pass |
+| `reasoning` / `xhigh` | acceptance gates: the review that decides whether code ships |
+| `reasoning` / `high` | judgement-heavy authoring: re-reviews, skill design |
+| `balanced` / `medium` | well-specified work or orchestration that delegates its hard parts to stronger callees: `pr`, `feature-pipeline` |
+| `fast` | subagents doing bounded classification, such as `github-updates`' per-PR pass |
 | unset | callees |
 
-The tier names are Claude Code's model aliases, the only runtime that reads them
-from frontmatter. In other runtimes, map `opus` / `sonnet` / `haiku` to that
-runtime's strongest, mid-tier and fastest models in your own config.
+The tier names are provider-neutral. Each runtime maps `fast`, `balanced` and `reasoning` to its own
+fastest, mid-tier and strongest models in your own config; the repo names no models.
 
 ## Agents
 
@@ -202,7 +201,7 @@ Every commit subject and PR title follows [Conventional Commits](https://www.con
 - PR bodies follow the `pr` skill: Summary, Details, Testing, under 40 lines.
 - The pipeline enforces this: `fp gates` fails a lane whose commit subjects do not match, and the
   `pr`, `stage-approve` and `merge` skills require a conventional PR title.
-- No agent attribution: no `Co-Authored-By` trailers and no "Generated with" footers.
+- No agent attribution, except the `Assisted-by: <tool>` trailer an organization requires: no `Co-Authored-By` trailers and no "Generated with" footers.
 
 ## Tooling and durable paths
 

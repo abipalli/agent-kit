@@ -22,7 +22,8 @@ RUN_ID`, which records `approve.decided`:
 - **exit 0 (auto):** every rule in `run-ledger`'s policy passed;
 - **exit 3 (human):** the output lists the reasons.
 
-The policy is code, not judgement. Don't override an exit 3.
+The policy is code, not judgement. Don't override an exit 3. Run it once and record its exit code and
+output verbatim in `verification` (`verifier: ledger`); the conductor re-reads the `approve.decided` event with `$FP show`.
 
 ## 2. Open the PR
 
@@ -48,7 +49,7 @@ $FP step RUN_ID approve pr.opened '{"pr": "<url>"}'
 - The PR body states the problem, the approach, the alternatives considered, how
   it was verified, the review rounds, and the approval decision with its reasons.
   It does not list commits or files.
-- No AI attribution: no `Co-authored-by` or "Generated with" trailers.
+- No AI attribution, except the `Assisted-by: <tool>` trailer an organization requires: no `Co-authored-by` or "Generated with" trailers.
 
 ## 3a. Auto, with `auto_merge: true`
 
@@ -91,5 +92,9 @@ with `hook.received`, and put the answer in metadata so the merge guard sees it:
   "approval": {"decision": "auto|human", "reasons": []},
   "decision": {"choice": "approve|changes_requested|reject", "by": "policy|human", "notes": ""},
   "pr": "", "merged": false,
+  "verification": {"verifier": "ledger",
+    "proof": [{"claim": "approval policy decided", "command": "$FP show RUN_ID", "output": "<approve.decided event>"}],
+    "rerun": [{"command": "$FP show RUN_ID", "exit": 0, "matches": true, "note": "$FP approve exited <0|3>"}],
+    "rerun_by": "conductor", "verified": true},
   "next": "stop"}}
 ```
