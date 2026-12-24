@@ -12,20 +12,28 @@ Python's standard library only.
 
 ```sh
 FP=<this skill's directory>/scripts/feature-pipeline.py
-$FP new <repo-dir> "<title>" "<request>" [--from RUN_ID] [--stop-after <stage>] [--route direct|backlogged|dropped]
+$FP new <repo-dir> "<title>" "<request>" [--from RUN_ID] [--stop-after <stage>] [--route direct|backlogged|dropped] [--meta '<json object>']
                                            # → RUN_ID; --from links a task or investigation;
                                            # --stop-after makes step.started refuse later stages;
-                                           # --escalate (needs --from) marks direct work moving onto the pipeline
+                                           # --escalate (needs --from) marks direct work moving onto the pipeline;
+                                           # --meta merges your own keys into the first metadata (reserved keys: see Stage records)
 $FP route RUN_ID <state> "<reason>"        # pipelined|direct|backlogged|dropped; logs route.changed
-$FP list [paused|running|completed|...]    # RUN_ID  status  repo  stage  title
+$FP list [STATUS[,STATUS]] [--json] [--limit N]
+                                           # RUN_ID  status  repo  stage  route  title; STATUS is pending|running|paused|completed|failed,
+                                           # one or a comma list; flags in any order;
+                                           # extra arguments and unknown flags are errors; --limit defaults to 100;
+                                           # --json: one array of {run_id, status, created_at, updated_at,
+                                           #   input {title, request}, metadata (an object)}, [] when empty
 $FP show RUN_ID                            # run, metadata, events, messages
 $FP step RUN_ID <stage> <event> '<json>'   # append an event; merge the JSON into metadata
+$FP meta RUN_ID '<json object>'            # annotate: merge your own keys into metadata; no event, no stage or status change;
+                                           # under LiteLLM this is a read-modify-write, like step; do not annotate a run while its stage is writing
 $FP note RUN_ID <role> "<text>"            # a message: question, answer, review finding
 $FP gates RUN_ID                           # run the repo's gates and the commit-subject check in the run's worktree
 $FP approve RUN_ID                         # repo policy → exit 0 auto, exit 3 human
 $FP done RUN_ID '<json output>'            # mark completed
 $FP config <repo-dir>                      # effective repo config (defaults when no file)
-$FP selftest [repo-dir...]                 # policy self-check plus repo config check, no network
+$FP selftest [repo-dir...]                 # policy self-check, file-store check and repo config check, no network
 ```
 
 ## Run kinds
@@ -96,6 +104,8 @@ Event names drive the run's status. Any other name is logged without changing it
 | `hook.received` | running | the human answered; carries the answer |
 | `step.failed` | failed | a stage could not run |
 
+Add your own keys with `fp meta`; record a stage with `fp step`, which rewrites `metadata.stage`. Reserved keys: see Stage records.
+
 A paused run is the human inbox. A UI that mirrors runs can show it as a decision. Writing the answer back is two steps: append
 `hook.received`, and set `metadata.operator_decision` to
 `{decision, note, via, at}`. A conductor resuming a paused run reads that field
@@ -136,6 +146,13 @@ $FP step RUN_ID scope step.completed '{"scope": {
 - `review.{rounds, critical, high, open_medium}`
 - `gates`, which `fp gates` writes for you
 - `worktree`
+
+`fp meta` and `new --meta` refuse these reserved keys, because they steer resume, routing, the stop point,
+approval and the merge guard. Add your own keys instead (`ticket`, `product`):
+
+- everything `new` sets: `stage`, `title`, `repo`, `route`, `from`, `stop_after`;
+- `operator_decision`, `approval`, `pr`, `worktree`, `gates`, `lane`, `branch`;
+- the stage record keys: `intake`, `scope`, `spike`, `build`, `review`, `approve`.
 
 ## Repo config
 
