@@ -11,7 +11,9 @@ from pathlib import Path
 
 HOME = str(Path.home())
 PATH_RE = re.compile(r"""(?:~|\$HOME|/Users/[^/\s'"`]+|/home/[^/\s'"`]+|/private/tmp|/tmp|/opt|/var/folders|/etc)(?:/[^\s'"`;|&)<>,]*)?""")
-WRITE_CMDS = re.compile(r"\b(mkdir|cp|mv|ln|tee|touch|git\s+clone|git\s+worktree\s+add|git\s+bundle\s+create|install)\b")
+WRITE_CMDS = re.compile(r"""(?<![\w./~-])(?:(?:~|\$HOME|\.{1,2})?(?:/[\w.-]+)*/s?bin/)?
+    (?:mkdir|cp|mv|ln|tee|touch|install|git(?:\s+-[Cc]\s+\S+|\s+--\S+)*\s+(?:clone|worktree\s+add|bundle\s+create))(?![\w./-])""", re.X)
+QUOTED = re.compile(r"'[^'\n]*'|\"(?:\\.|[^\"\\\n])*\"")
 
 
 def find_transcript(arg):
@@ -43,7 +45,8 @@ def paths_from_bash(cmd):
     written = set()
     for m in re.finditer(r">>?\s*([~/$][^\s;&|)]*)", cmd):          # redirections
         written.add(expand(m.group(1), env))
-    for seg in re.split(r"&&|\|\||;|\n", cmd):
+    masked = QUOTED.sub(lambda m: re.sub(r"[&|;]", "_", m.group(0)), cmd)
+    for seg in re.split(r"&&|\|\||\|&|[|&;\n]", masked):
         if WRITE_CMDS.search(seg):
             toks = [t for t in re.findall(r"""[~/$][^\s'"`;|&)<>]*""", seg)]
             if toks:
@@ -191,6 +194,22 @@ def selftest():
     body = "cat > /tmp/out.md <<'EOF'\nsee /tmp/not-a-path and ~/nope\nEOF\necho done"
     got = dict(paths_from_bash(body))
     assert "/tmp/out.md" in got and "/tmp/not-a-path" not in got, got
+    got = dict(paths_from_bash("cat ~/.pi/agent/settings.json | grep -n install"))
+    assert got[f"{HOME}/.pi/agent/settings.json"] is False, got
+    got = dict(paths_from_bash("cat ~/x/install.sh ~/.pi/agent/settings.json"))
+    assert not any(got.values()), got
+    assert dict(paths_from_bash("echo x | tee /tmp/f"))["/tmp/f"] is True
+    assert dict(paths_from_bash("sudo cp a /tmp/b"))["/tmp/b"] is True
+    assert dict(paths_from_bash("for f in a; do (cp $f /tmp/c); done"))["/tmp/c"] is True
+    for cmd in ("x=$(mkdir /tmp/w)", "x=`mkdir /tmp/w`", "\\cp a /tmp/w", "/bin/cp a /tmp/w",
+                "/usr/local/bin/install -m644 a /tmp/w", "~/.local/bin/cp a /tmp/w", "$HOME/bin/mkdir /tmp/w",
+                "./bin/install a /tmp/w", "git -C /r worktree add /tmp/w", "git --git-dir=/r/.git worktree add /tmp/w",
+                "git worktree add -b b/$(date +%s) /tmp/w", "cd /x & mkdir /tmp/w", "make |& tee /tmp/w",
+                "cp $(ls a) /tmp/w", 'cp "a & b" /tmp/w', "cp 'a|b' /tmp/w", 'git commit -m "x | y" && cp "p&q" /tmp/w',
+                "# don't\ncp a /tmp/w && cat /tmp/r\n# it's", 'cp "a;b" /tmp/w', "../bin/cp a /tmp/w"):
+        assert dict(paths_from_bash(cmd))["/tmp/w"] is True, cmd
+    for cmd in ("~/x/install.sh /tmp/w", "ls ~/x/cp-tool /tmp/w", "ls --install /tmp/w", "cat ~/cp/a /tmp/w"):
+        assert dict(paths_from_bash(cmd))["/tmp/w"] is False, cmd
     for a in (["--scratchpad"], ["--scratchpad", "--json"]):
         r = subprocess.run([sys.executable, __file__, "x", *a], capture_output=True, text=True)
         assert "--scratchpad needs a directory" in r.stderr, a

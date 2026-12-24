@@ -37,7 +37,7 @@ no path list shows, from the transcript and these checks:
 | Outside state | Check |
 |---|---|
 | Commits not pushed | `git -C <repo> log --branches --not --remotes --oneline` for each repo touched |
-| Branches and worktrees made | `git -C <repo> branch -vv`, `git worktree list` |
+| Branches and worktrees made | `git -C <repo> branch -vv`, `git worktree list`; scratch worktrees are the paths of this session's `git worktree add` calls in the transcript |
 | Commits that landed on someone else's branch | reflog `checkout: moving` lines between your commits |
 | Background tasks, monitors | the session's task list; stop any still running |
 | Scheduled jobs | `orca automations list`, `~/Library/LaunchAgents/` or `systemctl --user list-timers`, `crontab -l` |
@@ -54,8 +54,8 @@ no path list shows, from the transcript and these checks:
 | **commit** | durable, in a repo, uncommitted or unpushed | commit on the right branch; push only with approval |
 | **migrate** | in scratchpad or `/tmp` and still useful (a script, a finding, a draft, a decision) | move to its home, below |
 | **record** | outside state a later session must be able to find (automation, bot, link, config, backup) | one line in the vault: what, where, how to look it up |
-| **delete** | temp with no further value (clones, scans, intermediate output) | delete after migration |
-| **flag** | not created by this session, owned by another session, or unclear | report; do not touch |
+| **delete** | temp with no further value (clones, scans, intermediate output, scratch worktrees this session added) | delete after migration; a worktree by its exact path with `orca worktree rm --worktree path:<p> --force`, else `git worktree remove --force <p>` and `git worktree prune` |
+| **flag** | not created by this session (worktrees included), owned by another session, or unclear | report; do not touch |
 
 Homes, by what the item is (apply `~/.agents/vault/conventions/public-repos.md` before writing anywhere):
 
