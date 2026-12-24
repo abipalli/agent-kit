@@ -72,17 +72,19 @@ last, in step 7.
 
 ## 6. Verdict
 
-End with one line:
+The verdict is the last line of your final message: plain text on a line of its own, no formatting and
+nothing after it.
 
 - `Safe to clear: yes`: no handoff, draft review, vault record or prune item is left open, and every
   follow-up has a home. Follow-ups waiting on the user don't block once they are written down.
-- `Safe to clear: no, <what is open>`: name each item and what it waits on.
+- `Safe to clear: no, <item> (waits on <who>); <item> (waits on <who>)`: name each open item and what it
+  waits on.
 
-Then list the follow-ups in a few lines: what, its home, and whether it waits on the user or is running.
+Print the follow-ups (what, its home, whether it waits on the user or is running) above the verdict.
 
 ## 7. Clear the session
 
-Only when the verdict is `Safe to clear: yes`. Print the verdict and
+Only when the verdict is `Safe to clear: yes`, and not in an automatic run (below). Print the verdict and
 one line naming what is about to be cleared; these are the last tool calls. Then clear for the harness this
 session runs in:
 
@@ -94,3 +96,13 @@ session runs in:
 
 If the session's working directory is a scratch folder this session created and nothing else uses it,
 delete it as the very last tool call.
+
+## Automatic run
+
+A session dispatched with a brief that ends "when finished, run `done`" runs this skill itself once its
+work is finished. The user can read the verdict line off the session (`^Safe to clear: (yes|no)(, .+)?$`)
+and run `done` to close it.
+
+- Every step keeps its approval. Where one is needed (prune, a send, starting a follow-up) and nobody is
+  there to give it, don't assume it: list it as open, so the verdict is `no`.
+- Stop after step 6. Step 7 runs only when the user runs `done`.
