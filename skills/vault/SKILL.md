@@ -1,6 +1,6 @@
 ---
 name: vault
-description: "Load, query and update the user's persistent agent memory, a Markdown vault at `~/.agents/vault` (or `$AGENT_VAULT`). Use for \"remember this\", \"save this to the vault\", \"what did we decide about ...\", \"load context\", or when starting work on a project that may have notes there."
+description: "Load, query and update the user's persistent memory, a Markdown vault at `~/.agents/vault`. Use for \"remember this\", \"save this to the vault\", \"update memory\", \"what do we know / did we decide about ...\", \"load context\", \"check the vault\", or when starting work on a project with notes there."
 ---
 
 # Vault
