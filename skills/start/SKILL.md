@@ -21,15 +21,16 @@ Don't improvise the missing step.
 
 Skip when this session has no earlier work, as in a dispatched session whose first message is this task.
 Otherwise apply "Same session or a new one" in the `orca-placement` rule to this request, with this
-session's current work as the task. Without that rule, treat the request as the same session.
+session's current work as the task. Without that rule, go on to step 3 and say
+`Session fit: same (orca-placement rule not loaded)`.
 
 Say one line, before anything else: `Session fit: same (<why>)` or `Session fit: separate (<why>)`.
 
 - **Same**: go on to step 3.
 - **Separate**: offer to dispatch it (AskUserQuestion: dispatch, or run it here). On dispatch, start a new
   session through the user's launcher and placement rules, stop, and say where it runs. Its brief is the
-  request verbatim, any context it cannot see, and the line `Start with /start, and when finished run
-  done.` On "run it here", go on to step 3.
+  request verbatim, any context it cannot see, and this last line:
+  ``Start with /start, and when finished, run `done`.`` On "run it here", go on to step 3.
 
 A dispatched session ends with its `done` verdict as the last line (see `done`, "Automatic run"), so the
 user can read it and run `done` to close it.

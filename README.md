@@ -124,7 +124,7 @@ sends or commits goes to a person.
 | Skill | Tier | Use it to |
 | :--- | :--- | :--- |
 | [`vault`](skills/vault/SKILL.md) | inherits | load, query and update your persistent Markdown memory at `~/.agents/vault` |
-| [`done`](skills/done/SKILL.md) | inherits | close a session: settle handoffs and sent drafts, record decisions, prune, say if it is safe to clear |
+| [`done`](skills/done/SKILL.md) | inherits | close a session: settle handoffs and sent drafts, record decisions, give follow-ups a home, prune, say if it is safe to clear, and clear it; dispatched sessions run it themselves, up to the verdict |
 | [`session-prune`](skills/session-prune/SKILL.md) | opus / high | inventory what a session wrote, move what matters to its durable home, delete the rest |
 
 ### Vendored skill packs

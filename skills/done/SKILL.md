@@ -84,8 +84,8 @@ Print the follow-ups (what, its home, whether it waits on the user or is running
 
 ## 7. Clear the session
 
-Only when the verdict is `Safe to clear: yes`, and not in an automatic run (below). Print the verdict and
-one line naming what is about to be cleared; these are the last tool calls. Then clear for the harness this
+Only when the verdict is `Safe to clear: yes`, and not in an automatic run (below). Print one line
+naming what is about to be cleared, then the verdict; these are the last tool calls. Then clear for the harness this
 session runs in:
 
 - **Orca** (`orca worktree current` succeeds): read `orca.md` in this folder and follow it.
@@ -100,7 +100,7 @@ delete it as the very last tool call.
 ## Automatic run
 
 A session dispatched with a brief that ends "when finished, run `done`" runs this skill itself once its
-work is finished. The user can read the verdict line off the session (`^Safe to clear: (yes|no)(, .+)?$`)
+work is finished. The user can read the verdict line off the session (`^Safe to clear: (yes|no, .+)$`)
 and run `done` to close it.
 
 - Every step keeps its approval. Where one is needed (prune, a send, starting a follow-up) and nobody is

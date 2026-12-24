@@ -1,7 +1,7 @@
 # Done: clear the Orca workspace
 
 Loaded by step 7 of `SKILL.md` when this session runs in Orca. Only when the verdict is
-`Safe to clear: yes`. Print the verdict and one line naming what is about to be cleared first: removing the
+`Safe to clear: yes`. First print one line naming what is about to be cleared, then the verdict: removing the
 workspace stops this session, so these are the last tool calls.
 
 Find it with `orca worktree current --json` (`id`, `repoId`, `isMainWorktree`). Stop and say why if an agent
