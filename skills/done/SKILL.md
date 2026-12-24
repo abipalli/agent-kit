@@ -1,8 +1,8 @@
 ---
 name: done
-description: "Close out a session so it can be cleared: settle the handoffs it owns, run the drift review on every draft the user sent, record its decisions in the vault, run session-prune, then say whether it is safe to clear. Use for \"done\", \"wrap up\", \"can I clear this session\", \"close this session out\"."
+description: "Close out a session and clear it: settle handoffs, run the drift review, record decisions, give every follow-up a home, prune, then say whether it is safe to clear. Use for \"done\", \"wrap up\", \"can I clear this session\", \"close this session out\"."
 metadata:
-  calls: ["vault", "session-prune"]
+  calls: ["vault", "session-prune", "fp-start"]
 ---
 
 # Done
@@ -15,7 +15,7 @@ names it as pending on the user. Touch nothing another session owns.
 Live tasks are in `~/.agents/handoffs/*.md`. This session owns a file when its `from`, `owner` or
 `session` names this session or a worker this session dispatched. If `~/.agents/handoffs` is missing
 or holds no file this session owns, skip the handoff checks; still release settled Orca workers this
-session dispatched, and list running ones as pending.
+session started.
 
 - Worker finished: check `status` is `done` and `## Results` ends with the final answer. If the worker
   didn't write it, add it from the worker's report. If later events changed the outcome (the plan
@@ -45,15 +45,52 @@ conventions they stated, project state (PRs opened, dates, owners), and access o
 were learned. Record each with the `vault` skill (Update), citing the source and date. Skip what the
 vault, a handoff file, or a repo already holds.
 
-## 4. Prune
+## 4. Follow-ups
+
+Nothing the session leaves unfinished may live only in the transcript. Collect every open item: what
+steps 1 to 3 found, anything this session promised, found but didn't do, or handed to someone, each
+decision waiting on the user, and every run or agent this session started that is still going.
+
+- **One durable home each**, with owner, next step, where it runs and what it waits on: a ticket in the
+  project's tracker when it has one (update an existing ticket rather than opening a duplicate); a
+  handoff file in `~/.agents/handoffs` for live work another agent will pick up; otherwise a line in the
+  project's vault note. Re-read that home's latest state first: a pane's last screen or your own earlier
+  notes can be hours old.
+- **Running work this session started** (pipeline runs, Orca or herdr agents): record where to read it
+  and who it reports to. Leave it running.
+- **Offer to start** the follow-ups that can proceed without the user: name each with its route
+  (`fp-start` into `feature-pipeline`, an Orca worktree agent, a herdr agent), tier and stop point.
+  Start only the ones the user approves, and record each run id or handle in the follow-up's home.
+- **On the user**: the exact action, where to take it (ticket, pane, command) and any deadline.
+
+## 5. Prune
 
 Run `session-prune` and follow it through: inventory, plan, approval, execution, verification.
+A scratch worktree this session made that still exists is an open prune item, so the verdict is no.
+Never delete the session's own working directory here: that stops every later shell command. It goes
+last, in step 7.
 
-## 5. Verdict
+## 6. Verdict
 
 End with one line:
 
-- `Safe to clear: yes`: no handoff, draft review, vault record or prune item is left open.
+- `Safe to clear: yes`: no handoff, draft review, vault record or prune item is left open, and every
+  follow-up has a home. Follow-ups waiting on the user don't block once they are written down.
 - `Safe to clear: no, <what is open>`: name each item and what it waits on.
 
-Then list anything still on the user (approvals, sends, decisions) in a few lines.
+Then list the follow-ups in a few lines: what, its home, and whether it waits on the user or is running.
+
+## 7. Clear the session
+
+Only when the verdict is `Safe to clear: yes`. Print the verdict and
+one line naming what is about to be cleared; these are the last tool calls. Then clear for the harness this
+session runs in:
+
+- **Orca** (`orca worktree current` succeeds): read `orca.md` in this folder and follow it.
+- **herdr** (`HERDR_PANE_ID` is set): close this session's tab with `herdr tab close <tab>`, only when no
+  other pane in it runs anything (`herdr pane list`).
+- **pi or Claude Code**: an agent can't clear its own session. Tell the user the command: `/new` (pi) or
+  `/clear` (Claude Code) for a fresh session in the same folder, `/quit` to leave.
+
+If the session's working directory is a scratch folder this session created and nothing else uses it,
+delete it as the very last tool call.
