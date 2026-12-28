@@ -5,6 +5,14 @@ here="$(cd "$(dirname "$0")" && pwd)"
 dest="${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/extensions"
 mkdir -p "$dest"
 
+# Drop links to extensions this repo no longer ships.
+for link in "$dest"/*.ts; do
+    [ -L "$link" ] || continue
+    case "$(readlink "$link")" in
+        "$here/extensions/"*) [ -e "$link" ] || { rm "$link"; echo "  prune $(basename "$link")"; } ;;
+    esac
+done
+
 for f in "$here/extensions"/*.ts; do
     [ -e "$f" ] || continue
     name="$(basename "$f")"
