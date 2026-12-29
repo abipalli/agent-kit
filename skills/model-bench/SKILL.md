@@ -76,8 +76,21 @@ Environment: `MODEL_BENCH_URL`, `MODEL_BENCH_KEY` (or `~/.config/model-bench/key
 | `json` | reframer (lenient, 800 tokens) and card (strict, `json_object`, 300 tokens) | parse, shape, expected values |
 | `quality` | arithmetic, ordering, extraction, summary fidelity, format, honesty, code | rubric checks, executed tests |
 | `graph` | edge proposals, typed edges and abstractions over a knowledge graph | precision, recall, invented ids, dismissed pairs, verbs, cluster overlap |
+| `routing` | loading the right catalog entry for a request: whole catalog in the prompt (`upfront`) against catalog tools (`tools`) | the first `catalog_get` or `catalog_workflow` name vs `expect`; call validity, tokens, latency; also scored with direct entry-name calls counted (`routing_acc_direct`), search errors, and each call's name per turn |
 
 The `graph` suite reads its cases from a fixtures JSON built from a vault, named by
 `MODEL_BENCH_GRAPH_FIXTURES`, which `scripts/graph-fixtures.py VAULT TRUTH_DIR OUT.json` builds
 (`--per-task N` for a smaller seeded sample). Fixtures hold private notes: keep them out of every repo, run only
 `local-*` routes, and compare only results with the same fixtures SHA-256 (the result records it).
+
+`routing.v1` is the exception to rule 3: no production routing prompt existed, so its system prompt was written for the suite.
+The `routing` suite also reads its catalog snapshot and cases from a fixtures JSON
+(`MODEL_BENCH_ROUTING_FIXTURES`: `{"catalog": [...], "cases": [...]}`, see the suite file). The `tools` arm
+fetches the catalog tool schemas live from LiteLLM's `/mcp-rest/tools/list` and runs the search tool
+through `/mcp-rest/tools/call`, so the bench key's team needs the MCP server granted (use a
+temporary key and delete it after). Optionally `MODEL_BENCH_ROUTING_CATALOG` names the live catalog
+bundle: the run stops if a routable fixture entry differs from it. The result records the fixtures,
+tool-schema and catalog SHA-256; compare only results with the same three. The catalog hash
+covers the whole bundle, entry bodies included (search ranks on them), so any later change to the
+bundle marks older results not comparable. Fixtures hold private
+entries: keep them out of every public repo and run only `local-*` routes.

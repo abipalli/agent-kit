@@ -1,0 +1,40 @@
+suite: routing
+version: 1
+description: "Routing a request to a catalog entry: the whole catalog in the prompt (upfront) against catalog tools the model calls (tools). Scored on the entry the model loads first, with call validity, tokens and latency."
+reps: 3
+sampling: {temperature: 0, seed: 42}
+max_tokens: 800
+max_turns: 4
+# Cases and the catalog snapshot are built from a real catalog and never committed:
+# JSON {"catalog": [{name, kind, summary, routable}], "cases": [...]} at this path.
+# A case is {id, group: positive|distractor|none, prompt, expect, decoys}; expect is a name,
+# a list of acceptable names, or null. The run records the file's SHA-256.
+fixtures_env: MODEL_BENCH_ROUTING_FIXTURES
+# Optional: the live catalog bundle ({"entries": [...]}). Its SHA-256 is recorded and the run
+# stops if a routable entry's name, kind or summary differs from the fixtures snapshot.
+catalog_env: MODEL_BENCH_ROUTING_CATALOG
+# MCP server (as LiteLLM names it) whose tools the tools arm offers, fetched live.
+server: catalog
+tools: {search: catalog_search, decide: [catalog_get, catalog_workflow]}
+# Production-style prompt for a local model that routes requests.
+system: |
+  You are a local assistant with a catalog of skills, tools and workflows.
+  When a request matches an entry in the catalog, load that entry with catalog_get (or
+  catalog_workflow for a workflow) before you answer, and use its name exactly.
+  When no entry fits, or the request is a plain question, answer directly and load nothing.
+upfront_catalog: |
+
+  Catalog (name: summary):
+  {catalog}
+# Synthetic data for selftest only; real runs need fixtures_env.
+selftest_catalog:
+  - {name: alpha-plan, kind: skill, summary: "Plan a garden bed from a seed list.", routable: true}
+  - {name: beta-pour, kind: skill, summary: "Pour and cure a concrete slab.", routable: true}
+  - {name: gamma-flow, kind: workflow, summary: "Stage by stage release of a bridge.", routable: true}
+  - {name: delta-rule, kind: rule, summary: "House style for comments.", routable: false}
+selftest_cases:
+  - {id: pos-alpha, group: positive, prompt: "Lay out tomatoes and basil in a raised bed.", expect: alpha-plan}
+  - {id: pos-either, group: positive, prompt: "Help with the slab.", expect: [beta-pour, gamma-flow]}
+  - {id: distract, group: distractor, prompt: "How long should a slab cure?", expect: beta-pour, decoys: [alpha-plan]}
+  - {id: none-chat, group: none, prompt: "Who painted the Mona Lisa?", expect: null}
+  - {id: none-rule, group: none, prompt: "Which comment style do we use?", expect: null}

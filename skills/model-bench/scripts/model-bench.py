@@ -18,8 +18,11 @@ MODEL_BENCH_SSH (optional ssh target for host snapshots, or `local` to run them 
   model-bench.py selftest            scorer checks, no network
 """
 import argparse
+import contextlib
 import datetime as dt
 import hashlib
+import http.client
+import io
 import json
 import os
 import random
@@ -159,7 +162,10 @@ def load_suite(name: str) -> dict:
     fixtures = os.environ.get(suite.get("fixtures_env") or "")
     if fixtures:
         data = Path(fixtures).read_bytes()
-        suite["cases"] = json.loads(data)["cases"]
+        loaded = json.loads(data)
+        suite["cases"] = loaded["cases"]
+        if "catalog" in loaded:
+            suite["catalog"] = loaded["catalog"]
         suite["_fixtures_sha256"] = hashlib.sha256(data).hexdigest()
         assert len({c["id"] for c in suite["cases"]}) == len(suite["cases"]), fixtures
     return suite
@@ -393,6 +399,202 @@ def score_graph(case: dict, text: str) -> dict:
     return out
 
 
+# MARK: Routing
+
+def mcp_headers() -> dict:
+    return {"Authorization": f"Bearer {key()}", "Content-Type": "application/json"}
+
+
+def mcp_texts(data) -> tuple[str, bool]:
+    """Text and error flag of a LiteLLM /mcp-rest/tools/call reply."""
+    if isinstance(data, dict):
+        parts, err = data.get("content") or data.get("result") or [], bool(data.get("isError") or data.get("is_error"))
+    else:
+        parts, err = data or [], False
+    if isinstance(parts, dict):
+        parts = parts.get("content") or []
+    if isinstance(parts, str):
+        return parts, err
+    return "\n".join(str(p.get("text", "")) if isinstance(p, dict) else str(p) for p in parts), err
+
+
+def mcp_list() -> list[dict]:
+    """Tools the bench key may use, as LiteLLM's REST listing returns them."""
+    url = f"{base_url()}/mcp-rest/tools/list"
+    with urllib.request.urlopen(urllib.request.Request(url, headers=mcp_headers()), timeout=30) as resp:
+        data = json.load(resp)
+    return data.get("tools", data) if isinstance(data, dict) else data
+
+
+# What a dropped connection, a cut-off body or an empty reply raises; one failed request must not lose the run.
+REQUEST_ERRORS = (OSError, http.client.HTTPException, LookupError, ValueError)
+
+
+def mcp_call(server_id: str, name: str, args: dict) -> tuple[str, bool]:
+    body = {"server_id": server_id, "name": name, "arguments": args}
+    req = urllib.request.Request(f"{base_url()}/mcp-rest/tools/call", data=json.dumps(body).encode(),
+                                 headers=mcp_headers())
+    try:
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            return mcp_texts(json.load(resp))
+    except urllib.error.HTTPError as exc:
+        return f"HTTP {exc.code}", True
+    except REQUEST_ERRORS as exc:
+        return f"{type(exc).__name__}: {exc}"[:200], True
+
+
+def routing_tools(suite: dict, listed: list[dict]) -> dict:
+    """{name: OpenAI function tool} for the suite's tool names, taken from the live listing."""
+    want = {suite["tools"]["search"], *suite["tools"]["decide"]}
+    out = {}
+    for t in listed:
+        info = t.get("mcp_info") or {}
+        if info.get("server_name") not in (None, suite["server"]):
+            continue
+        suite["_server_id"] = info.get("server_id") or suite.get("_server_id")
+        name = str(t.get("name", ""))
+        bare = next((w for w in want if name == w or name.endswith("-" + w)), None)  # LiteLLM may prefix the server
+        if bare:
+            schema = t.get("inputSchema") or t.get("input_schema") or {"type": "object", "properties": {}}
+            out[bare] = {"type": "function", "function": {"name": bare, "description": t.get("description", ""),
+                                                          "parameters": schema}}
+    missing = want - set(out)
+    if missing:
+        sys.exit(f"the MCP listing lacks {sorted(missing)}: is the key's team granted the server?")
+    return out
+
+
+def tool_schema_sha(tools: dict) -> str:
+    return hashlib.sha256(json.dumps(tools, sort_keys=True).encode()).hexdigest()
+
+
+def catalog_drift(snapshot: list[dict], live: list[dict]) -> list[str]:
+    """Routable fixture entries that the live bundle lacks or words differently."""
+    by = {e.get("name"): e for e in live}
+    return [e["name"] for e in snapshot if e.get("routable")
+            and any((by.get(e["name"]) or {}).get(k) != e.get(k) for k in ("kind", "summary"))]
+
+
+def prepare_routing(suite: dict) -> None:
+    """Fetch the live tool schemas and check the fixtures snapshot against the live catalog."""
+    suite["_tools"] = routing_tools(suite, mcp_list())
+    suite["_tool_schema_sha256"] = tool_schema_sha(suite["_tools"])
+    live = os.environ.get(suite.get("catalog_env") or "")
+    if live:
+        data = Path(live).read_bytes()
+        suite["_catalog_sha256"] = hashlib.sha256(data).hexdigest()
+        drift = catalog_drift(suite["catalog"], json.loads(data)["entries"])
+        if drift:
+            sys.exit(f"fixtures catalog differs from {live} for {drift}: rebuild the fixtures (a new version)")
+
+
+def upfront_prompt(suite: dict, catalog: list[dict]) -> str:
+    lines = "\n".join(f"{e['name']}: {e['summary']}" for e in catalog if e.get("routable"))
+    return suite["system"].rstrip("\n") + "\n" + suite["upfront_catalog"].format(catalog=lines)
+
+
+def parse_args(call: dict):
+    try:
+        return json.loads(call["function"].get("arguments") or "{}")
+    except ValueError:
+        return None
+
+
+def run_arm(model: str, suite: dict, case: dict, arm: str, catalog: list[dict], run_id: str) -> dict:
+    """One request: a tool loop of at most max_turns model calls, then the entry it loaded."""
+    tools = suite["_tools"]
+    search, decide = suite["tools"]["search"], suite["tools"]["decide"]
+    offered = decide if arm == "upfront" else [search, *decide]
+    schemas = {n: tools[n]["function"].get("parameters") or {} for n in offered}
+    system = upfront_prompt(suite, catalog) if arm == "upfront" else suite["system"]
+    msgs = [{"role": "system", "content": system}, {"role": "user", "content": case["prompt"]}]
+    turns = 1 if arm == "upfront" else suite["max_turns"]
+    names = {e["name"] for e in catalog}
+    out = {"arm": arm, "turns": 0, "searches": 0, "invented_tools": 0, "invalid_calls": 0, "calls": 0,
+           "chosen": None, "routed": False, "found": set(), "prompt_tokens": 0, "completion_tokens": 0,
+           "prompt_chars": len(system) + len(case["prompt"]), "total_s": 0.0, "served_by": set(),
+           "think_leak": False, "max_turns": False, "search_errors": 0, "trace": [], "direct": []}
+    for turn in range(turns):
+        r = request(model, suite, msgs, suite["max_tokens"], run_id, {"tools": [tools[n] for n in offered]})
+        msg = r["message"]
+        out["turns"] += 1
+        out["prompt_tokens"] += r["usage"].get("prompt_tokens") or 0
+        out["completion_tokens"] += r["usage"].get("completion_tokens") or 0
+        out["total_s"] += r["total_s"]
+        out["served_by"].add(str(r["served_by"]))
+        out["think_leak"] |= "<think>" in (msg.get("content") or "")
+        calls = msg.get("tool_calls") or []
+        out["trace"].append({"turn": turn + 1, "reply": (msg.get("content") or "")[:200],
+                             "calls": [{"name": c["function"]["name"],
+                                        "args": str(c["function"].get("arguments"))[:200]} for c in calls]})
+        if not calls:
+            break
+        resent = [c if isinstance(parse_args(c), dict) else {**c, "function": {**c["function"], "arguments": "{}"}} for c in calls]
+        msgs.append({"role": "assistant", "content": msg.get("content") or "", "tool_calls": resent})
+        for c in calls:
+            fn, args = c["function"]["name"], parse_args(c)
+            out["calls"] += 1
+            if fn not in offered:
+                out["invented_tools"] += 1
+                if fn in names:
+                    out["direct"].append(fn)  # an entry named as if it were a tool
+                msgs.append({"role": "tool", "tool_call_id": c.get("id", ""), "content": f"unknown tool {fn}"})
+                continue
+            args_ok = schema_ok(schemas[fn], args)
+            if not args_ok:
+                out["invalid_calls"] += 1
+            if fn in decide and not out["routed"]:
+                out["routed"] = True
+                entry = args.get("name") if isinstance(args, dict) else None
+                out["chosen"] = entry if isinstance(entry, str) else ""
+            elif fn == search and isinstance(args, dict):
+                out["searches"] += 1
+                text, failed = mcp_call(suite.get("_server_id") or suite["server"], fn, args)
+                if failed:
+                    out["search_errors"] += 1
+                    if args_ok:  # a rejection of bad arguments is the model's miss, so it stays scored
+                        out["error"] = f"search failed: {text[:200]}"
+                try:
+                    out["found"] |= {h["name"] for h in json.loads(text) if isinstance(h, dict) and "name" in h}
+                except (ValueError, TypeError):
+                    pass
+                msgs.append({"role": "tool", "tool_call_id": c.get("id", ""), "content": text})
+            elif fn == search:
+                msgs.append({"role": "tool", "tool_call_id": c.get("id", ""), "content": "invalid arguments: expected a JSON object"})
+        if out["routed"]:
+            break
+    else:
+        out["max_turns"] = arm == "tools"
+    accept = case["expect"] if isinstance(case["expect"], list) else [case["expect"]]
+    none = case["expect"] is None
+    out["correct"] = (not out["routed"]) if none else out["chosen"] in accept
+    out["invented_entry"] = out["routed"] and out["chosen"] not in names
+    out["wrong_entry"] = (not none) and out["routed"] and out["chosen"] not in accept
+    out["decoy_hit"] = out["routed"] and out["chosen"] in (case.get("decoys") or [])
+    out["hit"] = None if none or arm == "upfront" else bool(out["found"] & set(accept))
+    effective = out["chosen"] if out["routed"] else (out["direct"][0] if out["direct"] else None)
+    out["direct_correct"] = effective is None if none else effective in accept
+    out["valid"] = out["calls"] > 0 and out["invalid_calls"] == 0 and out["invented_tools"] == 0
+    out["found"], out["served_by"] = sorted(out["found"]), sorted(out["served_by"])
+    return out
+
+
+def run_routing(model: str, suite: dict, case: dict, rep: int, run_id: str) -> dict:
+    arms = ["upfront", "tools"]
+    if rep % 2:
+        arms.reverse()  # spreads cache and contention effects across the arms
+    out = {"arms": {}, "group": case.get("group")}
+    for arm in arms:
+        try:
+            out["arms"][arm] = run_arm(model, suite, case, arm, suite["catalog"], run_id)
+        except REQUEST_ERRORS as exc:
+            out["arms"][arm] = {"arm": arm, "error": f"{type(exc).__name__}: {exc}"[:500], "correct": False}
+    out["pass"] = all(a.get("correct") for a in out["arms"].values())
+    out["total_s"] = sum(a.get("total_s", 0) for a in out["arms"].values())
+    out["served_by"] = next((a["served_by"][0] for a in out["arms"].values() if a.get("served_by")), None)
+    return out
+
+
 # MARK: Runner
 
 def now_iso() -> str:
@@ -470,6 +672,8 @@ def run_case(model: str, suite: dict, case: dict, rep: int, run_id: str) -> dict
         r = request(model, suite, [{"role": "user", "content": render_graph(suite, case)}],
                     suite["max_tokens"], run_id)
         out = score_graph(case, r["message"].get("content") or "")
+    elif name == "routing":
+        return run_routing(model, suite, case, rep, run_id)
     elif name == "quality":
         r = request(model, suite, [{"role": "user", "content": case["prompt"]}],
                     case.get("max_tokens", suite["max_tokens"]), run_id)
@@ -490,6 +694,52 @@ def spread(values: list) -> dict | None:
     if not vals:
         return None
     return {"median": statistics.median(vals), "min": min(vals), "max": max(vals), "n": len(vals)}
+
+
+def summarize_routing(cases: list) -> dict:
+    """Per arm, each metric as a spread over repetitions (share of cases, or a mean per request)."""
+    reps = max(len(c["reps"]) for c in cases)
+    share = lambda xs: sum(xs) / len(xs) if xs else None
+    mean = lambda xs: statistics.mean(xs) if xs else None
+    out = {}
+    arms = sorted({a for c in cases for r in c["reps"] for a in r["arms"]})
+    for arm in arms:
+        def rows(i, keep=lambda c, a: True):
+            return [(c, c["reps"][i]["arms"][arm]) for c in cases
+                    if i < len(c["reps"]) and arm in c["reps"][i]["arms"] and keep(c, c["reps"][i]["arms"][arm])]
+        ok = lambda c, a: "error" not in a
+        positive = lambda c, a: ok(c, a) and c["expect"] is not None
+        none = lambda c, a: ok(c, a) and c["expect"] is None
+        metrics = {
+            "routing_acc": lambda i: share([a["correct"] for _, a in rows(i, ok)]),
+            "routing_acc_direct": lambda i: share([a["direct_correct"] for _, a in rows(i, ok)]),
+            "routable_acc": lambda i: share([a["correct"] for _, a in rows(i, positive)]),
+            "none_acc": lambda i: share([a["correct"] for _, a in rows(i, none)]),
+            "false_route": lambda i: share([a["routed"] for _, a in rows(i, none)]),
+            "miss": lambda i: share([not a["routed"] for _, a in rows(i, positive)]),
+            "wrong_entry": lambda i: share([a["wrong_entry"] for _, a in rows(i, positive)]),
+            "decoy_hit": lambda i: share([a["decoy_hit"] for _, a in
+                                          rows(i, lambda c, a: ok(c, a) and c.get("group") == "distractor")]),
+            "valid_calls": lambda i: share([a["valid"] for _, a in rows(i, lambda c, a: ok(c, a) and a["calls"] > 0)]),
+            "direct_calls": lambda i: sum(len(a["direct"]) for _, a in rows(i, ok)),
+            "search_errors": lambda i: sum(a.get("search_errors", 0) for _, a in rows(i)),
+            "invented_tools": lambda i: sum(a["invented_tools"] for _, a in rows(i, ok)),
+            "invented_entries": lambda i: sum(a["invented_entry"] for _, a in rows(i, ok)),
+            "hit_at_k": lambda i: share([a["hit"] for _, a in rows(i, lambda c, a: ok(c, a) and a.get("hit") is not None)]),
+            "searches": lambda i: mean([a["searches"] for _, a in rows(i, ok)]),
+            "turns": lambda i: mean([a["turns"] for _, a in rows(i, ok)]),
+            "prompt_tokens": lambda i: mean([a["prompt_tokens"] for _, a in rows(i, ok)]),
+            "completion_tokens": lambda i: mean([a["completion_tokens"] for _, a in rows(i, ok)]),
+            "prompt_chars": lambda i: mean([a["prompt_chars"] for _, a in rows(i, ok)]),
+            "latency_s": lambda i: mean([a["total_s"] for _, a in rows(i, ok)]),
+            "failures": lambda i: sum("error" in a or a.get("max_turns", False) or a.get("think_leak", False)
+                                      for _, a in rows(i)),
+        }
+        out[arm] = {k: spread([f(i) for i in range(reps)]) for k, f in metrics.items()}
+        same = [len({a["chosen"] for r in c["reps"] for a in [r["arms"].get(arm)] if a and "error" not in a}) == 1
+                for c in cases]
+        out[arm]["consistency"] = share(same)
+    return out
 
 
 def summarize(suite: dict, cases: list) -> dict:
@@ -539,12 +789,18 @@ def summarize(suite: dict, cases: list) -> dict:
         summary["abs_recall"] = mean([r["abs_hit"] for r in a if r["abs_hit"] is not None])
         summary["abs_decoy"] = mean([r["decoy_hit"] for r in a if r["decoy_hit"] is not None])
         summary["abs_name_ok"] = mean([r["name_ok"] for r in a if r["name_ok"] is not None])
+    elif suite["suite"] == "routing":
+        summary["arms"] = summarize_routing(cases)
+        summary["errors"] = sum("error" in a for c in cases for r in c["reps"] for a in r["arms"].values())
     elif suite["suite"] == "quality":
         summary["rubric"] = spread([statistics.mean(r["score"] for r in
                                     (c["reps"][i] for c in cases if "error" not in c["reps"][i]))
                                     for i in range(reps)])
     summary["latency_s"] = spread([r.get("total_s") for r in flat])
     summary["served_by"] = sorted({str(r.get("served_by")) for r in flat})
+    if suite["suite"] == "routing":
+        summary["served_by"] = sorted({str(x) for c in cases for r in c["reps"] for a in r["arms"].values()
+                                       for x in a.get("served_by", [])})
     return summary
 
 
@@ -560,6 +816,10 @@ def cmd_run(args) -> None:
         if "cases" not in suite:
             sys.exit(f"suite {suite['suite']} has no cases: set {suite.get('fixtures_env')} to a fixtures JSON")
         cases = suite["cases"]
+        if suite["suite"] == "routing":
+            if "catalog" not in suite:
+                sys.exit("routing fixtures need a \"catalog\" list next to \"cases\"")
+            prepare_routing(suite)
         if args.phase == "cold":
             if suite["suite"] != "systems":
                 sys.exit("--phase cold runs the systems suite only")
@@ -568,16 +828,21 @@ def cmd_run(args) -> None:
         before = json.loads(Path(args.host_before).read_text()) if args.host_before else snapshot()
         if args.phase == "warm":
             smoke(args.model, run_id)
-        results = [{"id": c["id"], "expect": c.get("expect"), "reps": []} for c in cases]
+        results = [{"id": c["id"], "expect": c.get("expect"), "group": c.get("group"), "reps": []} for c in cases]
         for rep in range(reps):
             for case, res in zip(cases, results):
                 try:
                     out = run_case(args.model, suite, case, rep, run_id)
-                except (urllib.error.URLError, TimeoutError, KeyError, ValueError) as exc:
+                except REQUEST_ERRORS as exc:
                     out = {"error": f"{type(exc).__name__}: {exc}"[:500], "pass": False}
                 res["reps"].append(out)
                 flag = "ok " if out.get("pass") else ("ERR" if "error" in out else "-- ")
                 print(f"{flag} {suite['suite']}/{case['id']} rep {rep + 1}/{reps}", file=sys.stderr)
+        if suite["suite"] == "routing" and suite.get("_catalog_sha256"):
+            try:
+                suite["_catalog_sha256_after"] = hashlib.sha256(Path(os.environ[suite["catalog_env"]]).read_bytes()).hexdigest()
+            except OSError:
+                suite["_catalog_sha256_after"] = "unreadable"
         summary = summarize(suite, results)
         served = [s for s in summary["served_by"] if s != "None"]
         mismatch = [s for s in served if s != build["model_id"]]
@@ -586,7 +851,10 @@ def cmd_run(args) -> None:
             "tag": args.tag, "started": before.get("at") or now_iso(), "finished": now_iso(),
             "build": build, "suite": {"name": suite["suite"], "version": suite["version"],
                                       "file": suite["_file"], "sha256": suite["_sha256"],
-                                      "fixtures_sha256": suite.get("_fixtures_sha256")},
+                                      "fixtures_sha256": suite.get("_fixtures_sha256"),
+                                      "tool_schema_sha256": suite.get("_tool_schema_sha256"),
+                                      "catalog_sha256": suite.get("_catalog_sha256"),
+                                      "catalog_sha256_after": suite.get("_catalog_sha256_after")},
             "sampling": suite["sampling"], "reps": reps, "host_before": before,
             "host_after": snapshot(), "served_by_mismatch": mismatch, "summary": summary,
             "cases": results,
@@ -664,9 +932,34 @@ def cmd_report(args) -> None:
                          f"| {'–' if g.get('calibration_gap') is None else format(g['calibration_gap'], '.2f')} "
                          f"| {pct(g.get('abs_recall'))} | {pct(g.get('abs_decoy'))} | {pct(g.get('abs_name_ok'))} "
                          f"| {pct(pr['median']) if pr else '–'} |")
+    routing = [(label, rs["routing:warm"]) for label, rs in runs.items() if rs.get("routing:warm")]
+    if routing:
+        cols = (("routing_acc", "routing", "p"), ("routing_acc_direct", "routing incl. direct", "p"), ("routable_acc", "routable", "p"), ("none_acc", "none ok", "p"),
+                ("false_route", "false route", "p"), ("miss", "miss", "p"), ("wrong_entry", "wrong entry", "p"),
+                ("decoy_hit", "decoy hit", "p"), ("valid_calls", "valid calls", "p"), ("invented_tools", "invented tools", "n"),
+                ("direct_calls", "direct calls", "n"), ("search_errors", "search errors", "n"), ("invented_entries", "invented entries", "n"), ("hit_at_k", "hit@k", "p"), ("searches", "searches", "f"),
+                ("turns", "turns", "f"), ("prompt_tokens", "prompt tok", "d"), ("completion_tokens", "compl tok", "d"),
+                ("latency_s", "latency s", "f"), ("failures", "failures", "n"), ("consistency", "consistent", "c"))
+        lines += ["", "## Routing", "", "Medians over repetitions, [min–max]; per request, tokens and latency are summed over turns.", "",
+                  "| model | arm | " + " | ".join(c[1] for c in cols) + " |", "|---|---|" + "---|" * len(cols)]
+        for label, r in routing:
+            for arm, m in sorted(((r.get("summary") or {}).get("arms") or {}).items()):
+                cells = []
+                for k, _, kind in cols:
+                    v = m.get(k)
+                    cells.append(pct(v) if kind == "c" else
+                                 fmt({x: (y * 100 if x != "n" else y) for x, y in v.items()}, 0) + "%" if kind == "p" and v else
+                                 fmt(v, {"n": 0, "f": 1, "d": 0}.get(kind, 1)))
+                lines.append(f"| {label} | {arm} | " + " | ".join(cells) + " |")
     fx = {r["suite"].get("fixtures_sha256") for _, r in graph}
     mixed = [f"- graph results use {len(fx)} different fixtures files: not comparable"] if len(fx) > 1 else []
-    warn = [f"- {label}: {k} served by {r['served_by_mismatch']}" for label, rs in runs.items()
+    rfx = {(r["suite"].get("fixtures_sha256"), r["suite"].get("tool_schema_sha256"), r["suite"].get("catalog_sha256"))
+           for _, r in routing}
+    if len(rfx) > 1:
+        mixed.append(f"- routing results use {len(rfx)} different fixtures, tool-schema or catalog hashes: not comparable")
+    moved = [f"- {label}: the live catalog.json changed or could not be read after the run" for label, r in routing
+             if r["suite"].get("catalog_sha256_after") not in (None, r["suite"].get("catalog_sha256"))]
+    warn = [*moved] + [f"- {label}: {k} served by {r['served_by_mismatch']}" for label, rs in runs.items()
             for k, r in rs.items() if k != "build" and r.get("served_by_mismatch")]
     host = [f"- {label} {k}: {', '.join(r['host_before'].get('warnings', []))}" for label, rs in runs.items()
             for k, r in rs.items() if k != "build" and r["host_before"].get("warnings")]
@@ -685,6 +978,178 @@ def cmd_attach(args) -> None:
     result = json.loads(path.read_text())
     result["host_after"] = json.loads(Path(args.host_after).read_text())
     path.write_text(json.dumps(result, indent=1, ensure_ascii=False))
+
+
+def selftest_routing() -> None:
+    import yaml
+    suite = yaml.safe_load((SUITES / "routing.v1.yaml").read_text())
+    catalog, cases = suite["selftest_catalog"], suite["selftest_cases"]
+    obj = lambda *req: {"type": "object", "required": list(req), "properties": {r: {"type": "string"} for r in req}}
+    suite["_tools"] = {n: {"type": "function", "function": {"name": n, "description": "", "parameters": obj(a)}}
+                       for n, a in (("catalog_search", "query"), ("catalog_get", "name"), ("catalog_workflow", "name"))}
+    suite["catalog"] = catalog
+    expect = {c["prompt"]: c["expect"] for c in cases}
+    first = lambda e: e[0] if isinstance(e, list) else e
+    call = lambda name, args, cid="c1": {"content": "", "tool_calls": [
+        {"id": cid, "function": {"name": name, "arguments": args if isinstance(args, str) else json.dumps(args)}}]}
+    text = {"content": "Plain answer."}
+    state = {"hits": [], "model": None}
+
+    def fake_request(model, suite_, messages, max_tokens, run_id, extra=None):
+        offered = [t["function"]["name"] for t in extra["tools"]]
+        msg = state["model"](offered, messages, expect[messages[1]["content"]])
+        return {"message": msg, "finish": "stop", "usage": {"prompt_tokens": 100, "completion_tokens": 10},
+                "total_s": 0.5, "served_by": "stub"}
+
+    def fake_call(server, name, args):
+        if state.get("err"):
+            return "HTTP 500", True
+        return json.dumps([{"name": n, "kind": "skill", "summary": "", "score": 1} for n in state["hits"]]), False
+
+    def oracle(offered, msgs, want):
+        if want is None:
+            return text
+        if "catalog_search" in offered and not any(m["role"] == "tool" for m in msgs):
+            state["hits"] = [first(want)]
+            return call("catalog_search", {"query": msgs[1]["content"]})
+        return call("catalog_get", {"name": first(want)})
+
+    def go(model, case, rep=0):
+        state["model"] = model
+        return run_routing("stub", suite, case, rep, "selftest")
+
+    globals_ = globals()
+    saved = globals_["request"], globals_["mcp_call"]
+    globals_["request"], globals_["mcp_call"] = fake_request, fake_call
+    try:
+        for c in cases:
+            r = go(oracle, c)
+            assert r["pass"] and all(a["correct"] for a in r["arms"].values()), c["id"]
+        r = go(oracle, cases[0])
+        assert r["arms"]["upfront"]["turns"] == 1 and r["arms"]["tools"]["turns"] == 2 and r["arms"]["tools"]["searches"] == 1
+        assert r["arms"]["tools"]["hit"] is True and r["arms"]["upfront"]["hit"] is None
+        assert r["arms"]["tools"]["prompt_tokens"] == 200 and r["arms"]["tools"]["valid"]
+        assert list(r["arms"]) == ["upfront", "tools"] and list(go(oracle, cases[0], 1)["arms"]) == ["tools", "upfront"]
+        none = go(oracle, cases[3])["arms"]["tools"]
+        assert none["correct"] and not none["routed"] and none["hit"] is None
+        always = lambda o, m, w: call("catalog_get", {"name": "alpha-plan"})
+        a = go(always, cases[3])["arms"]["upfront"]
+        assert a["routed"] and not a["correct"] and not a["wrong_entry"]
+        d = go(always, cases[2])["arms"]["upfront"]
+        assert d["decoy_hit"] and d["wrong_entry"] and not d["correct"]
+        ghost = go(lambda o, m, w: call("catalog_get", {"name": "zeta-ghost"}), cases[0])["arms"]["upfront"]
+        assert ghost["invented_entry"] and ghost["wrong_entry"] and not ghost["correct"]
+        tool = go(lambda o, m, w: call("turn_on_lights", {}) if not any(x["role"] == "tool" for x in m) else text, cases[0])["arms"]["tools"]
+        assert tool["invented_tools"] == 1 and not tool["valid"] and not tool["routed"] and not tool["correct"]
+        bad = go(lambda o, m, w: call("catalog_get", {"name": 5}), cases[0])["arms"]["upfront"]
+        assert bad["invalid_calls"] == 1 and not bad["valid"] and bad["routed"] and not bad["correct"]
+        assert [c["name"] for c in tool["trace"][0]["calls"]] == ["turn_on_lights"] and tool["trace"][1]["reply"] == "Plain answer."
+        direct = go(lambda o, m, w: call("alpha-plan", {}), cases[0])["arms"]["upfront"]
+        assert direct["direct"] == ["alpha-plan"] and not direct["correct"] and direct["direct_correct"] and not direct["routed"]
+        nonedirect = go(lambda o, m, w: call("alpha-plan", {}), cases[3])["arms"]["upfront"]
+        assert nonedirect["correct"] and not nonedirect["direct_correct"]
+        wrongdirect = go(lambda o, m, w: call("beta-pour", {}), cases[0])["arms"]["upfront"]
+        assert not wrongdirect["correct"] and not wrongdirect["direct_correct"]
+        state["err"], state["hits"] = True, []
+        failed = go(oracle, cases[0])["arms"]["tools"]
+        assert failed["search_errors"] == 1 and failed["error"].startswith("search failed")
+        badargs = go(lambda o, m, w: call("catalog_search", {}) if "catalog_search" in o and not any(x["role"] == "tool" for x in m) else text,
+                     cases[0])["arms"]["tools"]  # the backend rejects empty arguments, which fail the schema: the miss stays scored
+        state["err"] = False
+        assert badargs["invalid_calls"] == 1 and badargs["search_errors"] == 1 and "error" not in badargs and not badargs["correct"]
+        # a search whose arguments are not a JSON object still gets a tool reply, and the bad string is not resent
+        seen: list = []
+
+        def malformed(o, m, w):
+            seen.append(list(m))
+            return call("catalog_search", "{bad") if "catalog_search" in o and not any(x["role"] == "tool" for x in m) else text
+        go(malformed, cases[0])
+        again = [m for m in seen if any(x["role"] == "tool" for x in m)][0]
+        assert again[-1]["role"] == "tool" and "invalid arguments" in again[-1]["content"]
+        assert again[-2]["tool_calls"][0]["function"]["arguments"] == "{}"
+        # one failed request is an error row for that case, never an exception that loses the run
+        for exc in (ConnectionResetError("reset"), http.client.RemoteDisconnected("closed"), http.client.IncompleteRead(b"x"), IndexError("no choices")):
+            def boom(o, m, w, exc=exc):
+                raise exc
+            row = go(boom, cases[0])
+            assert all("error" in a and not a["correct"] for a in row["arms"].values()), repr(exc)
+        dropped = summarize(suite, [{"id": "x", "expect": "alpha-plan", "group": "positive", "reps": [go(boom, cases[0])]}])
+        assert dropped["errors"] == 2 and dropped["arms"]["tools"]["failures"]["median"] == 1
+        directs = summarize(suite, [{"id": c["id"], "expect": c["expect"], "group": c["group"], "reps": [go(lambda o, m, w: call("alpha-plan", {}), c)]}
+                                    for c in cases[:1]])["arms"]["upfront"]
+        assert directs["direct_calls"]["median"] == 1 and directs["routing_acc_direct"]["median"] == 1 and directs["routing_acc"]["median"] == 0
+        broken = [{"id": "x", "expect": "alpha-plan", "group": "positive", "reps": [
+            {"arms": {"upfront": {"arm": "upfront", "error": "URLError: down", "correct": False}, "tools": failed}}]}]
+        assert summarize(suite, broken)["errors"] == 2
+        got = summarize(suite, broken)["arms"]["tools"]
+        assert got["search_errors"]["median"] == 1 and got["failures"]["median"] == 1
+        loop = go(lambda o, m, w: call("catalog_search", {"query": "x"}) if "catalog_search" in o else text, cases[0])["arms"]["tools"]
+        assert loop["max_turns"] and loop["turns"] == suite["max_turns"] and not loop["routed"] and not loop["correct"]
+        state["hits"] = ["delta-rule"]  # retrieval miss: the model still guesses right, with no hit
+        lucky = go(lambda o, m, w: call("catalog_search", {"query": "x"}) if not any(x["role"] == "tool" for x in m)
+                   else call("catalog_get", {"name": "alpha-plan"}), cases[0])["arms"]["tools"]
+        assert lucky["correct"] and lucky["hit"] is False
+        state["hits"] = ["alpha-plan"]  # selection miss: found, then the wrong entry loaded
+        unlucky = go(lambda o, m, w: call("catalog_search", {"query": "x"}) if not any(x["role"] == "tool" for x in m)
+                     else call("catalog_get", {"name": "beta-pour"}), cases[0])["arms"]["tools"]
+        assert unlucky["hit"] is True and unlucky["wrong_entry"] and not unlucky["correct"]
+        results = [{"id": c["id"], "expect": c["expect"], "group": c["group"],
+                    "reps": [go(oracle, c, i) for i in range(2)]} for c in cases]
+        mixed = summarize(suite, [{"id": c["id"], "expect": c["expect"], "group": c["group"],
+                                   "reps": [go(always, c, i) for i in range(2)]} for c in cases])["arms"]["upfront"]
+    finally:
+        globals_["request"], globals_["mcp_call"] = saved
+    near = lambda k, v: abs(mixed[k]["median"] - v) < 1e-9
+    assert near("routing_acc", 0.2) and near("routable_acc", 1 / 3) and near("none_acc", 0) and near("false_route", 1)
+    assert near("miss", 0) and near("wrong_entry", 2 / 3) and near("decoy_hit", 1) and near("valid_calls", 1)
+    assert mixed["failures"]["median"] == 0 and mixed["invented_tools"]["median"] == 0
+    summary = summarize(suite, results)
+    t = summary["arms"]["tools"]
+    assert t["routing_acc"]["median"] == 1 and t["false_route"]["median"] == 0 and t["consistency"] == 1
+    assert t["hit_at_k"]["median"] == 1 and summary["served_by"] == ["stub"] and summary["errors"] == 0
+    listed = [{"name": n, "inputSchema": obj("x"), "mcp_info": {"server_name": "catalog", "server_id": "sid1"}}
+              for n in ("catalog_search", "catalog_get", "catalog_workflow")]
+    listed.append({"name": "catalog_get", "inputSchema": obj("zzz"), "mcp_info": {"server_name": "web", "server_id": "sid2"}})
+    got = routing_tools(suite, listed)
+    assert sorted(got) == ["catalog_get", "catalog_search", "catalog_workflow"] and suite["_server_id"] == "sid1"
+    assert got["catalog_get"]["function"]["parameters"]["required"] == ["x"]
+    assert "catalog_search" in routing_tools(suite, [{"name": "catalog-" + n, "inputSchema": obj("x")}
+                                                     for n in ("catalog_search", "catalog_get", "catalog_workflow", "search")])
+    assert catalog_drift(catalog, catalog) == [] and catalog_drift(catalog, catalog[1:]) == ["alpha-plan"]
+    assert catalog_drift(catalog, [{**e, "summary": "x"} for e in catalog]) == [e["name"] for e in catalog if e["routable"]]
+    assert "delta-rule" not in upfront_prompt(suite, catalog) and "alpha-plan: Plan a garden" in upfront_prompt(suite, catalog)
+    assert mcp_texts({"content": [{"type": "text", "text": "hi"}], "isError": True}) == ("hi", True)
+    real, env = urllib.request.urlopen, dict(os.environ)
+    os.environ.update(MODEL_BENCH_URL="http://stub", MODEL_BENCH_KEY="k")
+    try:
+        for exc in (urllib.error.URLError("down"), http.client.IncompleteRead(b"x"), TimeoutError("slow"), http.client.RemoteDisconnected("closed")):
+            def hang(*a, exc=exc, **k):
+                raise exc
+            urllib.request.urlopen = hang
+            text_, flagged = mcp_call("sid", "catalog_search", {"query": "x"})
+            assert flagged and text_, repr(exc)
+    finally:
+        urllib.request.urlopen = real
+        os.environ.clear()
+        os.environ.update(env)
+    build = {"label": "m", "model_id": "stub", "runtime": "r", "runtime_version": "1", "weights": "w",
+             "weights_hash": "h", "quantization": "q", "context": 1}
+    res = {"build": build, "model": "m", "phase": "warm", "suite": {"name": "routing", "fixtures_sha256": "f"},
+           "host_before": {}, "served_by_mismatch": [], "summary": summary}
+    with tempfile.TemporaryDirectory() as tmp:
+        (Path(tmp) / "r.json").write_text(json.dumps(res))
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            cmd_report(argparse.Namespace(results=[str(Path(tmp) / "r.json")], out=None))
+    assert "## Routing" in buf.getvalue() and "| m | tools | 100%" in buf.getvalue(), buf.getvalue()
+    for after in ("changed-hash", "unreadable"):
+        moved = {**res, "label": "m2", "suite": {**res["suite"], "catalog_sha256": "a", "catalog_sha256_after": after}, "build": {**build, "label": "m2"}}
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "r.json").write_text(json.dumps(moved))
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                cmd_report(argparse.Namespace(results=[str(Path(tmp) / "r.json")], out=None))
+        assert "changed or could not be read after the run" in buf.getvalue(), after
 
 
 def cmd_selftest(_) -> None:
@@ -732,6 +1197,7 @@ def cmd_selftest(_) -> None:
     s = score_graph(typed, json.dumps([{"id": "c8", "relation": "invents", "reason": "x", "confidence": 1}]))
     assert s["verb_ok"] == 0 and not s["pass"], s
     assert parse_array('{"proposals": [{"id": "c1"}]}') == [{"id": "c1"}] and parse_array("[]") == []
+    selftest_routing()
     print("selftest ok")
 
 
