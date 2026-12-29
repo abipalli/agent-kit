@@ -3,7 +3,7 @@
 
 usage: session_paths.py [<session-id | transcript.jsonl>] [--scratchpad <dir>] [--json]
                                               default: $PI_SESSION_FILE inside pi, else $CLAUDE_CODE_SESSION_ID;
-                                              pass it when both are set
+                                              required when pi and Claude Code are nested
        session_paths.py --skills [--json]     where each installed skill is defined
        session_paths.py --selftest
 """
