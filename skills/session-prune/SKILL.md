@@ -14,11 +14,11 @@ Nothing another session owns is touched.
 ## 1. Find the session
 
 In Claude Code the id is `$CLAUDE_CODE_SESSION_ID`; in pi the transcript is `$PI_SESSION_FILE`.
-`session_paths.py` reads them when given none, preferring pi's inside pi (`$PI_CODING_AGENT`), and exits
-for an ephemeral pi session, which has no transcript. If neither is set, pass the transcript path if you
-were given it, or the last folder of the scratchpad path in the system prompt
-(`<tmp>/claude-*/<project>/<session-id>/scratchpad`); otherwise ask. Never guess from "newest
-transcript": parallel sessions share the project folder.
+`session_paths.py` reads whichever is set when given none. It stops and asks for the session when both
+pi and Claude Code are in the environment (one runs inside the other), and for an ephemeral pi session,
+which has no transcript. If neither is set, pass the transcript path if you were given it, or the last
+folder of the scratchpad path in the system prompt (`<tmp>/claude-*/<project>/<session-id>/scratchpad`);
+otherwise ask. Never guess from "newest transcript": parallel sessions share the project folder.
 
 ## 2. Inventory
 

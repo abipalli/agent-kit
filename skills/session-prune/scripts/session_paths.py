@@ -2,7 +2,8 @@
 """List every filesystem path a Claude Code or pi session touched, with its current state.
 
 usage: session_paths.py [<session-id | transcript.jsonl>] [--scratchpad <dir>] [--json]
-                                              default: $PI_SESSION_FILE inside pi, else $CLAUDE_CODE_SESSION_ID
+                                              default: $PI_SESSION_FILE inside pi, else $CLAUDE_CODE_SESSION_ID;
+                                              pass it when both are set
        session_paths.py --skills [--json]     where each installed skill is defined
        session_paths.py --selftest
 """
@@ -17,8 +18,11 @@ QUOTED = re.compile(r"'[^'\n]*'|\"(?:\\.|[^\"\\\n])*\"")
 
 
 def find_transcript(arg):
-    if not arg and os.environ.get("PI_CODING_AGENT"):  # inside pi, even if started from a Claude Code shell
-        arg = os.environ.get("PI_SESSION_FILE") or sys.exit("ephemeral pi session: no transcript ($PI_SESSION_FILE unset)")
+    if not arg and os.environ.get("PI_CODING_AGENT"):
+        if os.environ.get("CLAUDE_CODE_SESSION_ID"):  # one runs inside the other; the env can't say which
+            sys.exit("both pi and Claude Code are in the environment: pass the session id or transcript path")
+        arg = os.environ.get("PI_SESSION_FILE") or sys.exit(
+            "inside pi but $PI_SESSION_FILE is unset (an ephemeral session or a ! command): pass the transcript path")
     arg = arg or os.environ.get("CLAUDE_CODE_SESSION_ID") or os.environ.get("PI_SESSION_FILE")
     if not arg:
         sys.exit("no session id: pass one, or run inside Claude Code ($CLAUDE_CODE_SESSION_ID) or pi ($PI_SESSION_FILE)")
@@ -216,6 +220,10 @@ def skill_sources():
     return rows
 
 
+def session_free_env():
+    return {k: v for k, v in os.environ.items() if k != "CLAUDE_CODE_SESSION_ID" and not k.startswith("PI_")}
+
+
 def selftest():
     cmd = 'S=/tmp/x/scratch; mkdir -p $S/a && cat > $S/a/f.md <<EOF\nhi\nEOF\ncp ~/src/y.txt /tmp/dest.txt; ls ~/Developer'
     got = dict(paths_from_bash(cmd))
@@ -275,7 +283,7 @@ def selftest():
         Path(sessions, "2026-01-01T00-00-00-000Z_xyz.jsonl").touch()
         Path(d, "agent/sessions/--y--").mkdir(parents=True)
         Path(d, "agent/sessions/--y--/2026-01-01T00-00-00-000Z_qrs.jsonl").touch()
-        clean = {k: v for k, v in os.environ.items() if k != "CLAUDE_CODE_SESSION_ID" and not k.startswith("PI_")}
+        clean = session_free_env()
         for sid, extra in (("xyz", {}), ("qrs", {"PI_CODING_AGENT_DIR": f"{d}/agent"})):
             r = subprocess.run([sys.executable, __file__, sid, "--json"], capture_output=True, text=True,
                                env={**clean, "HOME": f"{d}/home", **extra})
@@ -285,13 +293,14 @@ def selftest():
         both = {**clean, "CLAUDE_CODE_SESSION_ID": str(cc), "PI_SESSION_FILE": str(pi)}
         r = subprocess.run([sys.executable, __file__, "--json"], capture_output=True, text=True, env=both)
         assert json.loads(r.stdout)["transcript"] == str(cc), r.stdout  # outside pi, Claude Code wins
+        in_pi = {**clean, "PI_CODING_AGENT": "true"}
         r = subprocess.run([sys.executable, __file__, "--json"], capture_output=True, text=True,
-                           env={**both, "PI_CODING_AGENT": "true"})
-        assert json.loads(r.stdout)["transcript"] == str(pi), r.stdout  # inside pi, pi wins
-        r = subprocess.run([sys.executable, __file__], capture_output=True, text=True,
-                           env={**clean, "CLAUDE_CODE_SESSION_ID": str(cc), "PI_CODING_AGENT": "true"})
-        assert "ephemeral pi session" in r.stderr, r.stderr
-    env = {k: v for k, v in os.environ.items() if k != "CLAUDE_CODE_SESSION_ID" and not k.startswith("PI_")}
+                           env={**in_pi, "PI_SESSION_FILE": str(pi)})
+        assert json.loads(r.stdout)["transcript"] == str(pi), r.stdout
+        for extra, msg in (({}, "PI_SESSION_FILE is unset"), ({"CLAUDE_CODE_SESSION_ID": str(cc)}, "both pi and Claude Code")):
+            r = subprocess.run([sys.executable, __file__], capture_output=True, text=True, env={**in_pi, **extra})
+            assert msg in r.stderr, r.stderr
+    env = session_free_env()
     r = subprocess.run([sys.executable, __file__], capture_output=True, text=True, env=env)
     assert "no session id" in r.stderr, r.stderr
     r = subprocess.run([sys.executable, __file__, "--help"], capture_output=True, text=True, env=env)
@@ -345,7 +354,7 @@ if __name__ == "__main__":
                           "paths": rows}, indent=1)); sys.exit()
     print(f"session {sid}\ntranscript {t}\nscratchpad {scratch or 'unknown (pass --scratchpad)'}")
     if parent:
-        print(f"forked from {parent}: only paths written after the fork are listed")
+        print(f"forked from {parent}: only paths touched after the fork are listed")
     print()
     cur = None
     for r in rows:
