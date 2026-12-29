@@ -14,10 +14,11 @@ Nothing another session owns is touched.
 ## 1. Find the session
 
 In Claude Code the id is `$CLAUDE_CODE_SESSION_ID`; in pi the transcript is `$PI_SESSION_FILE`.
-`session_paths.py` reads either when given none. If both are unset, pass the transcript path if you were given it, or the last
-folder of the scratchpad path in the system prompt
-(`<tmp>/claude-*/<project>/<session-id>/scratchpad`); otherwise ask. Never guess from "newest
-transcript": parallel sessions share the project folder.
+`session_paths.py` reads them in that order when given none, so in pi pass `"$PI_SESSION_FILE"`
+explicitly: a pi started from a Claude Code shell inherits the parent's id. If both are unset, pass
+the transcript path if you were given it, or the last folder of the scratchpad path in the system
+prompt (`<tmp>/claude-*/<project>/<session-id>/scratchpad`); otherwise ask. Never guess from
+"newest transcript": parallel sessions share the project folder.
 
 ## 2. Inventory
 
@@ -30,7 +31,8 @@ python3 scripts/session_paths.py --skills                            # where eac
 
 The first lists each path with `W` (written) or `r` (read), its kind, zone (`scratchpad`, `tmp`, `config`,
 `other`) and git state (`clean`, `modified`, `untracked`, `ignored`, repo root). If it prints
-`scratchpad unknown`, rerun with `--scratchpad <dir>` from the system prompt. It reads the transcript, so
+`scratchpad unknown` in Claude Code, rerun with `--scratchpad <dir>` from the system prompt; pi has
+no scratchpad. It reads the transcript, so
 it sees Write/Edit and paths in Bash commands; it cannot see writes hidden inside scripts. Then add what
 no path list shows, from the transcript and these checks:
 

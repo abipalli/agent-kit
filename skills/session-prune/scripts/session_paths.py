@@ -24,8 +24,10 @@ def find_transcript(arg):
     if p.suffix == ".jsonl" and p.exists():
         return p
     # Claude Code: <project>/<id>.jsonl; pi: --<cwd>--/<timestamp>_<id>.jsonl
+    pi_agent = Path(os.environ.get("PI_CODING_AGENT_DIR") or Path(HOME, ".pi/agent")).expanduser()
+    pi_dirs = [pi_agent / "sessions"] + [Path(d).expanduser() for d in [os.environ.get("PI_CODING_AGENT_SESSION_DIR")] if d]
     hits = (list(Path(HOME, ".claude/projects").glob(f"*/{arg}.jsonl"))
-            + list(Path(HOME, ".pi/agent/sessions").glob(f"*/*_{arg}.jsonl")))
+            + [h for d in pi_dirs for h in d.glob(f"*_{arg}.jsonl")] + [h for d in pi_dirs for h in d.glob(f"*/*_{arg}.jsonl")])
     if not hits:
         sys.exit(f"no transcript for session {arg}")
     return hits[0]
@@ -61,12 +63,19 @@ def paths_from_bash(cmd):
 
 
 def collect(transcript):
-    seen = {}
+    seen, cwd, since = {}, None, None
     for line in open(transcript):
         try:
-            msg = json.loads(line).get("message", {})
+            entry = json.loads(line)
         except json.JSONDecodeError:
             continue
+        if entry.get("type") == "session":  # pi header
+            cwd = entry.get("cwd")
+            since = entry.get("timestamp") if entry.get("parentSession") else None
+            continue
+        if since and str(entry.get("timestamp", "")) < since:
+            continue  # copied from the parent of a forked or cloned pi session
+        msg = entry.get("message", {})
         content = msg.get("content") if isinstance(msg, dict) else None
         for b in content if isinstance(content, list) else []:
             # Claude Code: tool_use/input/file_path; pi: toolCall/arguments/path.
@@ -76,6 +85,9 @@ def collect(transcript):
             target = inp.get("file_path") or inp.get("path")
             pairs = []
             if name.lower() in ("write", "edit", "notebookedit", "multiedit") and target:
+                target = os.path.expanduser(target.removeprefix("@"))  # pi resolves @path and ~ against cwd
+                if cwd and not os.path.isabs(target):
+                    target = os.path.join(cwd, target)
                 pairs = [(expand(target, {}), True)]
             elif name.lower() in ("bash", "monitor") and inp.get("command"):
                 pairs = paths_from_bash(inp["command"])
@@ -87,7 +99,7 @@ def collect(transcript):
 
 
 def session_id(transcript):
-    """Claude Code names the file <id>.jsonl; pi names it <timestamp>_<id>.jsonl."""
+    """The pi header's id, else the file stem."""
     stem = Path(transcript).stem
     try:
         head = json.loads(open(transcript).readline() or "{}")
@@ -117,7 +129,7 @@ def zone(p, scratch):
     if p.startswith(("/tmp", "/private/tmp", "/var/folders")):
         return "tmp"
     for z in (".claude", ".pi", ".agents", ".config", ".ssh", ".orca", "Library", ".gitconfig", ".local"):
-        if p.startswith(f"{HOME}/{z}"):
+        if p == f"{HOME}/{z}" or p.startswith(f"{HOME}/{z}/"):
             return "config"
     return "other"
 
@@ -243,6 +255,28 @@ def selftest():
         got = {p: e["written"] for p, e in collect(t).items()}
         assert got == {f"{d}/w.md": True, f"{d}/e.md": True, f"{d}/b.txt": True}, got  # read isn't tracked
         assert session_id(t) == "abc"
+        call = lambda path, ts: json.dumps({"type": "message", "timestamp": ts, "message": {"role": "assistant", "content": [
+            {"type": "toolCall", "name": "write", "arguments": {"path": path}}]}}) + "\n"
+        t.write_text(json.dumps({"type": "session", "id": "abc", "cwd": d, "timestamp": "2026-02-01T00:00:00.000Z",
+                                 "parentSession": "/x.jsonl"}) + "\n"
+                     + call("old.md", "2026-01-01T00:00:00.000Z") + call("rel/n.md", "2026-02-01T00:00:01.000Z")
+                     + call("@at.md", "2026-02-01T00:00:02.000Z"))
+        assert set(collect(t)) == {f"{d}/rel/n.md", f"{d}/at.md"}, collect(t)  # parent's entry skipped
+        sessions = Path(d, "home/.pi/agent/sessions/--x--")
+        sessions.mkdir(parents=True)
+        Path(sessions, "2026-01-01T00-00-00-000Z_xyz.jsonl").touch()
+        Path(d, "agent/sessions/--y--").mkdir(parents=True)
+        Path(d, "agent/sessions/--y--/2026-01-01T00-00-00-000Z_qrs.jsonl").touch()
+        for sid, extra in (("xyz", {}), ("qrs", {"PI_CODING_AGENT_DIR": f"{d}/agent"})):
+            env = {k: v for k, v in os.environ.items() if k not in ("CLAUDE_CODE_SESSION_ID", "PI_SESSION_FILE")}
+            r = subprocess.run([sys.executable, __file__, sid, "--json"], capture_output=True, text=True,
+                               env={**env, "HOME": f"{d}/home", **extra})
+            assert json.loads(r.stdout)["transcript"].endswith(f"_{sid}.jsonl"), (sid, r.stdout, r.stderr)
+        cc, pi = Path(d, "cc.jsonl"), Path(d, "pi.jsonl")
+        cc.touch(); pi.touch()
+        r = subprocess.run([sys.executable, __file__, "--json"], capture_output=True, text=True,
+                           env={**os.environ, "CLAUDE_CODE_SESSION_ID": str(cc), "PI_SESSION_FILE": str(pi)})
+        assert json.loads(r.stdout)["transcript"] == str(cc), r.stdout  # Claude Code wins when both are set
     env = {k: v for k, v in os.environ.items() if k not in ("CLAUDE_CODE_SESSION_ID", "PI_SESSION_FILE")}
     r = subprocess.run([sys.executable, __file__], capture_output=True, text=True, env=env)
     assert "no session id" in r.stderr, r.stderr
@@ -258,6 +292,7 @@ def selftest():
         r = subprocess.run([sys.executable, __file__, "--json"], capture_output=True, text=True, env={**env, "PI_SESSION_FILE": t})
         assert json.loads(r.stdout)["transcript"] == t, r.stdout
     assert zone(f"{HOME}/.pi/agent/settings.json", None) == "config"
+    assert zone(f"{HOME}/.pixel/x", None) == "other"
     assert zone("/tmp/x/scratch/a", "/tmp/x/scratch") == "scratchpad"
     assert tier("x", "/r", {"/r"}) == "employer"
     assert tier("git@host:team/x.git", "/s", set()) == "personal"
